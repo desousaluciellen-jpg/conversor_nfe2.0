@@ -15,7 +15,6 @@ import base64
 # ==========================================
 
 def format_moeda_br(valor):
-    """Formata um float para o padrão de moeda brasileiro: 1.234,56"""
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 def to_float(v):
@@ -168,12 +167,10 @@ def gerar_html_danfe(chave, nota, emit):
 
 st.set_page_config(page_title="Central XML Fiscal", page_icon="📄", layout="wide")
 
-# CSS Refinado: Sem fundo exagerado, cartões fixos, tipografia limpa
 st.markdown("""
 <style>
     [data-testid="stSidebar"] { background-color: #0f111a; border-right: 1px solid #1f2937; }
     
-    /* Header Premium */
     .hero { 
         background: linear-gradient(to right, #1e293b, #0f172a); 
         border-left: 4px solid #3b82f6;
@@ -188,7 +185,6 @@ st.markdown("""
     .hero h1 { font-size: 2rem; color: #f8fafc; font-weight: 600; margin: 0; padding: 0; line-height: 1.2; }
     .hero p { color: #94a3b8; font-size: 0.95rem; margin: 0; padding-top: 0.2rem; }
 
-    /* Cartões alinhados e sem quebra de linha */
     .metric-card { 
         background-color: #1e293b; 
         border: 1px solid #334155; 
@@ -200,22 +196,9 @@ st.markdown("""
         flex-direction: column;
         justify-content: center;
     }
-    .metric-title { 
-        font-size: 0.75rem; 
-        color: #94a3b8; 
-        text-transform: uppercase; 
-        letter-spacing: 0.05em; 
-        font-weight: 600; 
-        margin-bottom: 0.75rem; 
-    }
-    .metric-value { 
-        font-size: 1.45rem; 
-        font-weight: 700; 
-        color: #38bdf8; 
-        white-space: nowrap; /* Impede a quebra do R$ para a linha de baixo */
-    }
+    .metric-title { font-size: 0.75rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; margin-bottom: 0.75rem; }
+    .metric-value { font-size: 1.45rem; font-weight: 700; color: #38bdf8; white-space: nowrap; }
 
-    /* Limpeza visual das abas */
     .stTabs [data-baseweb="tab-list"] { gap: 2rem; border-bottom: 1px solid #334155; padding-bottom: 2px;}
     .stTabs [data-baseweb="tab"] { height: 3rem; color: #94a3b8; }
     .stTabs [aria-selected="true"] { color: #f8fafc !important; border-bottom-color: #38bdf8 !important; }
@@ -257,7 +240,6 @@ else:
         except: 
             icon_html = '<span style="font-size:45px">📄</span>'
             
-        # Header Polido
         st.markdown(f'''
             <div class="hero">
                 {icon_html}
@@ -268,7 +250,6 @@ else:
             </div>
         ''', unsafe_allow_html=True)
 
-        # Cartões Polidos
         c1, c2, c3, c4 = st.columns(4)
         cards = [
             ("Quantidade de Notas", len(notas)),
@@ -281,15 +262,17 @@ else:
 
         st.markdown("<br>", unsafe_allow_html=True)
 
-        # Abas de Navegação
         tab1, tab2, tab3 = st.tabs(["📊 Dashboard Fiscal", "📋 Base Completa Extraída", "🖨️ Visualizador de Notas"])
 
         with tab1:
             resumo_cfop = df_full.groupby('CFOP').agg({'VALOR BRUTO': 'sum', 'DESCONTOS': 'sum', 'VALOR LÍQUIDO': 'sum', 'BC ICMS': 'sum', 'ICMS': 'sum'}).reset_index()
 
-            col_a, col_b = st.columns([1.5, 1], gap="large")
+            # CORREÇÃO DE ALINHAMENTO: Coluna da tabela ligeiramente mais larga para evitar rolagem horizontal
+            col_a, col_b = st.columns([1.3, 1], gap="large")
+            
             with col_a:
-                st.subheader("Resumo por CFOP")
+                # Títulos padronizados em HTML para manter a mesma linha base
+                st.markdown("<h4 style='margin-bottom: 1rem;'>Resumo por CFOP</h4>", unsafe_allow_html=True)
                 df_view = resumo_cfop.copy()
                 cols_fin = ['VALOR BRUTO', 'DESCONTOS', 'VALOR LÍQUIDO', 'BC ICMS', 'ICMS']
                 for c in cols_fin:
@@ -297,9 +280,16 @@ else:
                 st.dataframe(df_view, use_container_width=True, hide_index=True)
             
             with col_b:
-                st.subheader("Representatividade CFOP")
+                # Títulos padronizados e gráfico com altura travada para alinhar com a tabela
+                st.markdown("<h4 style='margin-bottom: 1rem; text-align: center;'>Representatividade CFOP</h4>", unsafe_allow_html=True)
                 fig = px.pie(resumo_cfop, names='CFOP', values='VALOR LÍQUIDO', hole=0.4, color_discrete_sequence=px.colors.qualitative.Pastel)
-                fig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font_color='white', margin=dict(t=0, b=0, l=0, r=0))
+                fig.update_layout(
+                    paper_bgcolor='rgba(0,0,0,0)', 
+                    plot_bgcolor='rgba(0,0,0,0)', 
+                    font_color='white', 
+                    margin=dict(t=10, b=10, l=10, r=10),
+                    height=280 # Trava a altura para não ficar "sobrando" em relação à tabela
+                )
                 st.plotly_chart(fig, use_container_width=True)
 
             st.divider()
@@ -321,13 +311,17 @@ else:
 
         with tab3:
             st.subheader("Visualizador de Cupom Fiscal (DANFE NFC-e)")
-            st.markdown("Selecione a nota fiscal abaixo para renderizar o espelho do cupom. Você pode imprimir ou salvar em PDF.")
+            st.markdown("💡 **Dica de agilidade:** Clique na caixa abaixo e **digite o número da nota** para localizá-ela instantaneamente, ou clique na setinha para rolar a lista.")
             
-            opcoes_notas = {f"Nota Nº {nt['numero']} (R$ {sum(i['valorTotal'] for i in nt['itens']) - sum(i.get('valorDesconto',0) for i in nt['itens']):.2f})": ch for ch, nt in notas.items()}
+            # CORREÇÃO DE USABILIDADE: O número vem primeiro para facilitar a digitação direta!
+            opcoes_notas = {
+                f"{str(nt['numero']).zfill(6)} | Valor: R$ {sum(i['valorTotal'] for i in nt['itens']) - sum(i.get('valorDesconto',0) for i in nt['itens']):.2f}": ch 
+                for ch, nt in notas.items()
+            }
             
             col_search, _ = st.columns([1, 1])
             with col_search:
-                nota_selecionada = st.selectbox("Buscar Nota Fiscal:", ["Selecione..."] + list(opcoes_notas.keys()))
+                nota_selecionada = st.selectbox("🔎 Digite ou selecione a Nota Fiscal:", ["Selecione..."] + sorted(list(opcoes_notas.keys())))
             
             if nota_selecionada != "Selecione...":
                 chave_sel = opcoes_notas[nota_selecionada]
