@@ -1,5 +1,7 @@
 import streamlit as st
 import openpyxl
+from openpyxl.styles import PatternFill, Font, Alignment
+from openpyxl.utils import get_column_letter
 from datetime import datetime
 import io
 import zipfile
@@ -25,7 +27,6 @@ def extrair_dados_planilha(arquivo_bytes):
     ws = wb.active
     headers = [ws.cell(1,c).value for c in range(1, ws.max_column+1)]
     
-    # Utilizando dicionário padrão para não dar conflito com o cache do Streamlit
     notas = {}
     emitente = {}
     
@@ -35,9 +36,12 @@ def extrair_dados_planilha(arquivo_bytes):
         
         if chave and row.get('DescricaoProduto'):
             if not emitente:
-                emitente = {'cnpj':str(row.get('CnpjEmitente') or ''),'razao':str(row.get('RazaoSocialEmitente') or 'Não informado'),'ie':str(row.get('InscricaoEstadualEmitente') or '')}
+                emitente = {
+                    'cnpj': str(row.get('CnpjEmitente') or ''),
+                    'razao': str(row.get('RazaoSocialEmitente') or 'Não informado'),
+                    'ie': str(row.get('InscricaoEstadualEmitente') or '')
+                }
             
-            # Inicializa a estrutura da nota se for a primeira vez que vemos essa chave
             if chave not in notas:
                 notas[chave] = {'serie':None,'numero':None,'dataEmissao':None,'cnpjEmitente':None,'itens':[]}
                 
@@ -61,10 +65,17 @@ def gerar_xml(chave, nota):
     data = nota['dataEmissao']
     if isinstance(data, datetime): data_str = data.strftime('%Y-%m-%d')
     else: data_str = str(data)[:10]
+    
     xml_str = f'''<?xml version="1.0" encoding="utf-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe Id="NFe{chave}" versao="4.00"><ide><cUF>42</cUF><cNF>{str(nota['numero']).zfill(8)}</cNF><natOp>VENDA DE MERCADORIAS</natOp><mod>65</mod><serie>{nota['serie']}</serie><nNF>{nota['numero']}</nNF><dhEmi>{data_str}T20:10:12-03:00</dhEmi><tpNF>1</tpNF><idDest>1</idDest><cMunFG>4209102</cMunFG><tpImp>4</tpImp><tpEmis>1</tpEmis><cDV>6</cDV><tpAmb>1</tpAmb><finNFe>1</finNFe><indFinal>1</indFinal><indPres>1</indPres><procEmi>0</procEmi><verProc>1.00</verProc></ide><emit><CNPJ>{nota['cnpjEmitente']}</CNPJ><xNome>DNA RESTAURANTE LTDA</xNome><xFant>DNA SUSHI</xFant><enderEmit><xLgr>Rua Monsenhor Gercino</xLgr><nro>1285</nro><xBairro>Itaum</xBairro><cMun>4209102</cMun><xMun>Joinville</xMun><UF>SC</UF><CEP>89210009</CEP><cPais>1058</cPais><xPais>BRASIL</xPais><fone>47991986628</fone></enderEmit><IE>262605775</IE><CRT>1</CRT></emit>'''
+    
     total_prod=total_frete=total_seg=total_desc=total_outro=0
     for idx,item in enumerate(nota['itens'],1):
-        total_prod+=item['valorTotal'];total_frete+=item.get('valorFrete',0);total_seg+=item.get('valorSeguro',0);total_desc+=item.get('valorDesconto',0);total_outro+=item.get('valorOutras',0)
+        total_prod+=item['valorTotal']
+        total_frete+=item.get('valorFrete',0)
+        total_seg+=item.get('valorSeguro',0)
+        total_desc+=item.get('valorDesconto',0)
+        total_outro+=item.get('valorOutras',0)
+        
         icms_tag=item.get('icmsTag','ICMSSN500')
         if icms_tag=='ICMSSN102':
             icms_xml='''<ICMS><ICMSSN102><orig>0</orig><CSOSN>102</CSOSN></ICMSSN102></ICMS>'''
@@ -74,6 +85,7 @@ def gerar_xml(chave, nota):
             icms_xml='''<ICMS><ICMSSN500><orig>0</orig><CSOSN>500</CSOSN><vBCSTRet>0.00</vBCSTRet><pST>0.00</pST><vICMSSTRet>0.00</vICMSSTRet></ICMSSN500></ICMS>'''
             pis_xml='''<PIS><PISNT><CST>04</CST></PISNT></PIS>'''
             cofins_xml='''<COFINS><COFINSNT><CST>04</CST></COFINSNT></COFINS>'''
+            
         prod_xml=f'''<prod><cProd>{item['codigo']}</cProd><cEAN>SEM GTIN</cEAN><xProd>{item['descricao']}</xProd><NCM>{item['ncm']}</NCM><CFOP>{item['cfop']}</CFOP><uCom>UN</uCom><qCom>{item['quantidade']:.2f}</qCom><vUnCom>{item['valorUnitario']:.2f}</vUnCom><vProd>{item['valorTotal']:.2f}</vProd><cEANTrib>SEM GTIN</cEANTrib><uTrib>UN</uTrib><qTrib>{item['quantidade']:.2f}</qTrib><vUnTrib>{item['valorUnitario']:.2f}</vUnTrib>'''
         if item.get('valorFrete',0)>0: prod_xml+=f'''<vFrete>{item['valorFrete']:.2f}</vFrete>'''
         if item.get('valorSeguro',0)>0: prod_xml+=f'''<vSeg>{item['valorSeguro']:.2f}</vSeg>'''
@@ -81,10 +93,10 @@ def gerar_xml(chave, nota):
         if item.get('valorOutras',0)>0: prod_xml+=f'''<vOutro>{item['valorOutras']:.2f}</vOutro>'''
         prod_xml+='''<indTot>1</indTot></prod>'''
         xml_str+=f'''<det nItem="{idx}">{prod_xml}<imposto>{icms_xml}{pis_xml}{cofins_xml}</imposto></det>'''
+        
     vNF=total_prod+total_frete+total_seg+total_outro-total_desc
     xml_str+=f'''<total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vICMSDeson>0.00</vICMSDeson><vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST><vFCPST>0.00</vFCPST><vFCPSTRet>0.00</vFCPSTRet><vProd>{total_prod:.2f}</vProd><vFrete>{total_frete:.2f}</vFrete><vSeg>{total_seg:.2f}</vSeg><vDesc>{total_desc:.2f}</vDesc><vII>0.00</vII><vIPI>0.00</vIPI><vIPIDevol>0.00</vIPIDevol><vPIS>0.00</vPIS><vCOFINS>0.00</vCOFINS><vOutro>{total_outro:.2f}</vOutro><vNF>{vNF:.2f}</vNF></ICMSTot></total><transp><modFrete>9</modFrete></transp><pag><detPag><tPag>04</tPag><vPag>{vNF:.2f}</vPag><card><tpIntegra>2</tpIntegra></card></detPag></pag></infNFe></NFe></nfeProc>'''
     return xml_str
-
 
 # ==========================================
 # 2. INTERFACE DE USUÁRIO (STREAMLIT)
@@ -98,7 +110,6 @@ try:
 except: 
     icon = "📄"
 
-# Estilo CSS seguro (sem f-string para não conflitar com as chaves)
 st.markdown("""
 <style>
 .hero { background: linear-gradient(135deg, #1e3a8a, #3b82f6); padding: 1.6rem 2rem; border-radius: 16px; color: white; display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
@@ -129,10 +140,8 @@ if up:
             resumo = df.groupby('cfop').agg(Qtde_Itens=('valorTotal','count'),Valor_Bruto=('valorTotal','sum'),Descontos=('valorDesconto','sum')).reset_index()
             resumo['Valor_Liquido'] = resumo['Valor_Bruto'] - resumo['Descontos']
 
-            # Cabeçalho Informativo
             st.info(f"**Emitente:** {emitente['razao']} • **CNPJ:** {emitente['cnpj']} • **Período:** {periodo}", icon="🏢")
             
-            # Métricas
             c1, c2, c3, c4 = st.columns(4)
             for col, lab, val in zip([c1,c2,c3,c4], ["Notas", "Bruto", "Descontos", "Líquido"], [len(notas), total_bruto, total_desc, total_liq]):
                 formatted_val = "R$ {:,.2f}".format(val).replace(',', 'X').replace('.', ',').replace('X', '.') if lab != "Notas" else val
@@ -140,7 +149,6 @@ if up:
 
             st.write("---")
 
-            # ABAS DE NAVEGAÇÃO
             aba_dash, aba_dados = st.tabs(["📊 Dashboard Fiscal", "📋 Base Completa Extraída"])
             
             with aba_dash:
@@ -157,27 +165,72 @@ if up:
                 completo = []
                 for chave, nota in notas.items():
                     for it in nota['itens']:
-                        completo.append({'Chave':chave,'Nº':nota['numero'],'CFOP':it['cfop'],'Produto':it['descricao'],'Bruto':it['valorTotal'],'Desc':it['valorDesconto'],'Frete':it['valorFrete'],'Seg':it['valorSeguro'],'Outras':it['valorOutras'],'Liquido':it['valorTotal']+it['valorFrete']+it['valorSeguro']+it['valorOutras']-it['valorDesconto'],'BC ICMS':it['valorIcmsBc'],'ICMS':it['valorIcms'],'CST':it['icmsTributacao']})
+                        completo.append({
+                            'Chave':chave,'Nº':nota['numero'],'CFOP':it['cfop'],'Produto':it['descricao'],
+                            'Bruto':it['valorTotal'],'Desc':it['valorDesconto'],'Frete':it['valorFrete'],
+                            'Seg':it['valorSeguro'],'Outras':it['valorOutras'],
+                            'Liquido':it['valorTotal']+it['valorFrete']+it['valorSeguro']+it['valorOutras']-it['valorDesconto'],
+                            'BC ICMS':it['valorIcmsBc'],'ICMS':it['valorIcms'],'CST':it['icmsTributacao']
+                        })
                 df_comp = pd.DataFrame(completo)
                 st.dataframe(df_comp, use_container_width=True, hide_index=True)
 
-            # Exportação
+            # ==========================================
+            # 3. MOTOR DE EXPORTAÇÃO PROFISSIONAL
+            # ==========================================
             st.write("---")
             st.subheader("📦 Exportação")
             
-            excel = io.BytesIO()
-            with pd.ExcelWriter(excel, engine='openpyxl') as w:
-                resumo.to_excel(w, sheet_name='Por CFOP', index=False)
-                df_comp.to_excel(w, sheet_name='Completo', index=False)
+            excel_buffer = io.BytesIO()
+            with pd.ExcelWriter(excel_buffer, engine='openpyxl') as writer:
+                resumo.to_excel(writer, sheet_name='Por CFOP', index=False)
+                df_comp.to_excel(writer, sheet_name='Completo', index=False)
+                
+                # --- FORMATAÇÃO VISUAL DO EXCEL ---
+                workbook = writer.book
+                header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+                header_font = Font(color="FFFFFF", bold=True)
+                align_center = Alignment(horizontal="center", vertical="center")
+                
+                for sheet_name in workbook.sheetnames:
+                    worksheet = workbook[sheet_name]
+                    worksheet.freeze_panes = "A2"
+                    worksheet.auto_filter.ref = worksheet.dimensions
+                    
+                    # Estiliza Cabeçalho
+                    for cell in worksheet["1:1"]:
+                        cell.fill = header_fill
+                        cell.font = header_font
+                        cell.alignment = align_center
+                        
+                    # Ajuste Automático e Formatação de Moeda
+                    for col in worksheet.columns:
+                        max_length = 0
+                        col_letter = get_column_letter(col[0].column)
+                        header_name = str(col[0].value)
+                        
+                        for cell in col:
+                            try:
+                                if len(str(cell.value)) > max_length:
+                                    max_length = len(str(cell.value))
+                            except: pass
+                            
+                            # Aplica R$ para colunas financeiras
+                            if cell.row > 1:
+                                finance_cols = ['Bruto', 'Desc', 'Liquido', 'ICMS', 'Frete', 'Seg', 'Outras', 'Valor']
+                                if any(f in header_name for f in finance_cols):
+                                    cell.number_format = '"R$" #,##0.00'
+                                    
+                        worksheet.column_dimensions[col_letter].width = max_length + 3
 
             zip_buf = io.BytesIO()
             with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as z:
                 for chave, nota in notas.items():
                     z.writestr(f"xmls/NFe_{nota['numero']}.xml", gerar_xml(chave, nota))
-                z.writestr("Relatorio_Analise.xlsx", excel.getvalue())
+                z.writestr("Relatorio_Analitico_Fiscal.xlsx", excel_buffer.getvalue())
             
             st.download_button(
-                label="⬇️ BAIXAR PACOTE COMPLETO (XMLs + Excel)", 
+                label="⬇️ BAIXAR PACOTE COMPLETO (XMLs + Excel Profissional)", 
                 data=zip_buf.getvalue(), 
                 file_name=f"Pacote_Fiscal_{datetime.now():%Y%m%d}.zip",
                 type="primary",
@@ -185,4 +238,4 @@ if up:
             )
 
         except Exception as e:
-            st.error(f"Ocorreu um erro ao processar a planilha. Verifique se o formato das colunas está correto. \n\nErro técnico: {e}")
+            st.error(f"Erro ao processar planilha: {e}")
