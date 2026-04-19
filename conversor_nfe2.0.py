@@ -92,7 +92,6 @@ def gerar_xml(chave, nota, emit):
     xml_str+=f'''<total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vProd>{t_prod:.2f}</vProd><vFrete>{t_frete:.2f}</vFrete><vSeg>{t_seg:.2f}</vSeg><vDesc>{t_desc:.2f}</vDesc><vOutro>{t_outro:.2f}</vOutro><vNF>{vNF:.2f}</vNF></ICMSTot></total><transp><modFrete>9</modFrete></transp><pag><detPag><tPag>04</tPag><vPag>{vNF:.2f}</vPag></detPag></pag></infNFe></NFe></nfeProc>'''
     return xml_str
 
-# NOVO: Gerador de HTML visual do Cupom Fiscal (DANFE NFC-e)
 def gerar_html_danfe(chave, nota, emit):
     t_prod = sum(it['valorTotal'] for it in nota['itens'])
     t_desc = sum(it.get('valorDesconto', 0) for it in nota['itens'])
@@ -145,7 +144,6 @@ def gerar_html_danfe(chave, nota, emit):
         <div style="text-align: center; font-weight: bold; font-size: 10px; word-wrap: break-word; margin-top: 5px; letter-spacing: 1px;">
             {chave}
         </div>
-        
         <div style="text-align: center; margin-top: 25px;" class="no-print">
             <button onclick="window.print()" style="background-color: #3b82f6; color: white; border: none; padding: 10px 20px; border-radius: 6px; font-weight: bold; font-family: sans-serif; cursor: pointer; width: 100%; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">
                 🖨️ Imprimir / Salvar PDF
@@ -154,7 +152,6 @@ def gerar_html_danfe(chave, nota, emit):
         </div>
     </div>
     <style>
-        /* CSS que esconde tudo na tela exceto o cupom na hora da impressão */
         @media print {{
             body * {{ visibility: hidden; }}
             #danfe, #danfe * {{ visibility: visible; }}
@@ -166,19 +163,62 @@ def gerar_html_danfe(chave, nota, emit):
     return html
 
 # ==========================================
-# 2. INTERFACE WEB (LAYOUT TURBINADO)
+# 2. INTERFACE WEB (LAYOUT POLIDO)
 # ==========================================
 
 st.set_page_config(page_title="Central XML Fiscal", page_icon="📄", layout="wide")
 
+# CSS Refinado: Sem fundo exagerado, cartões fixos, tipografia limpa
 st.markdown("""
 <style>
-    [data-testid="stSidebar"] { background-color: #111; border-right: 1px solid #333; }
-    .hero { background: linear-gradient(135deg, #1e3a8a, #3b82f6); padding: 1.5rem; border-radius: 12px; display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
-    .metric-card { background-color: #262730; padding: 1.2rem; border-radius: 10px; border: 1px solid #333; text-align: center; }
-    .metric-title { font-size: 0.85rem; color: #888; text-transform: uppercase; font-weight: 600; margin-bottom: 0.5rem; }
-    .metric-value { font-size: 1.6rem; font-weight: 700; color: #60a5fa; }
-    hr { border-color: #333; }
+    [data-testid="stSidebar"] { background-color: #0f111a; border-right: 1px solid #1f2937; }
+    
+    /* Header Premium */
+    .hero { 
+        background: linear-gradient(to right, #1e293b, #0f172a); 
+        border-left: 4px solid #3b82f6;
+        padding: 1.5rem 2rem; 
+        border-radius: 8px; 
+        display: flex; 
+        align-items: center; 
+        gap: 1.5rem; 
+        margin-bottom: 2rem; 
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+    }
+    .hero h1 { font-size: 2rem; color: #f8fafc; font-weight: 600; margin: 0; padding: 0; line-height: 1.2; }
+    .hero p { color: #94a3b8; font-size: 0.95rem; margin: 0; padding-top: 0.2rem; }
+
+    /* Cartões alinhados e sem quebra de linha */
+    .metric-card { 
+        background-color: #1e293b; 
+        border: 1px solid #334155; 
+        padding: 1.5rem 1rem; 
+        border-radius: 8px; 
+        text-align: center; 
+        box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+    }
+    .metric-title { 
+        font-size: 0.75rem; 
+        color: #94a3b8; 
+        text-transform: uppercase; 
+        letter-spacing: 0.05em; 
+        font-weight: 600; 
+        margin-bottom: 0.75rem; 
+    }
+    .metric-value { 
+        font-size: 1.45rem; 
+        font-weight: 700; 
+        color: #38bdf8; 
+        white-space: nowrap; /* Impede a quebra do R$ para a linha de baixo */
+    }
+
+    /* Limpeza visual das abas */
+    .stTabs [data-baseweb="tab-list"] { gap: 2rem; border-bottom: 1px solid #334155; padding-bottom: 2px;}
+    .stTabs [data-baseweb="tab"] { height: 3rem; color: #94a3b8; }
+    .stTabs [aria-selected="true"] { color: #f8fafc !important; border-bottom-color: #38bdf8 !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -186,7 +226,7 @@ st.markdown("""
 with st.sidebar:
     st.title("⚙️ Ações")
     up = st.file_uploader("1. Importar Planilha SAT", type="xlsx")
-    st.divider()
+    st.markdown("<br>", unsafe_allow_html=True)
     container_download = st.empty()
 
 # --- PAINEL PRINCIPAL ---
@@ -217,16 +257,18 @@ else:
         except: 
             icon_html = '<span style="font-size:45px">📄</span>'
             
+        # Header Polido
         st.markdown(f'''
             <div class="hero">
                 {icon_html}
                 <div>
-                    <h1 style="margin:0">Central XML Fiscal</h1>
-                    <p style="margin:0;opacity:.8">Emitente: {emitente["razao"]} | CNPJ: {emitente["cnpj"]}</p>
+                    <h1>Central XML Fiscal</h1>
+                    <p>Emitente: <strong>{emitente["razao"]}</strong> &nbsp;|&nbsp; CNPJ: <strong>{emitente["cnpj"]}</strong></p>
                 </div>
             </div>
         ''', unsafe_allow_html=True)
 
+        # Cartões Polidos
         c1, c2, c3, c4 = st.columns(4)
         cards = [
             ("Quantidade de Notas", len(notas)),
@@ -237,9 +279,9 @@ else:
         for col, (title, val) in zip([c1, c2, c3, c4], cards):
             col.markdown(f'<div class="metric-card"><div class="metric-title">{title}</div><div class="metric-value">{val}</div></div>', unsafe_allow_html=True)
 
-        st.divider()
+        st.markdown("<br>", unsafe_allow_html=True)
 
-        # ADICIONADA A TERCEIRA ABA: Visualizador DANFE
+        # Abas de Navegação
         tab1, tab2, tab3 = st.tabs(["📊 Dashboard Fiscal", "📋 Base Completa Extraída", "🖨️ Visualizador de Notas"])
 
         with tab1:
@@ -277,15 +319,12 @@ else:
                 df_full_view[c] = df_full_view[c].apply(lambda x: f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
             st.dataframe(df_full_view, use_container_width=True, hide_index=True)
 
-        # --- NOVA ABA: VISUALIZADOR DANFE ---
         with tab3:
             st.subheader("Visualizador de Cupom Fiscal (DANFE NFC-e)")
             st.markdown("Selecione a nota fiscal abaixo para renderizar o espelho do cupom. Você pode imprimir ou salvar em PDF.")
             
-            # Monta um dicionário para facilitar a busca no selectbox
             opcoes_notas = {f"Nota Nº {nt['numero']} (R$ {sum(i['valorTotal'] for i in nt['itens']) - sum(i.get('valorDesconto',0) for i in nt['itens']):.2f})": ch for ch, nt in notas.items()}
             
-            # Filtro inteligente
             col_search, _ = st.columns([1, 1])
             with col_search:
                 nota_selecionada = st.selectbox("Buscar Nota Fiscal:", ["Selecione..."] + list(opcoes_notas.keys()))
@@ -294,10 +333,7 @@ else:
                 chave_sel = opcoes_notas[nota_selecionada]
                 nota_dados = notas[chave_sel]
                 
-                # Gera o HTML e exibe em um iframe (components.html) isolado
                 html_danfe = gerar_html_danfe(chave_sel, nota_dados, emitente)
-                
-                # Renderiza o componente com altura generosa para não cortar o recibo
                 components.html(html_danfe, height=800, scrolling=True)
 
         # --- EXPORTAÇÃO EXCEL ---
