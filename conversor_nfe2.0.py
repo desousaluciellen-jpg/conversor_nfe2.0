@@ -36,10 +36,21 @@ def extrair_dados_planilha(arquivo_bytes):
         
         if chave and row.get('DescricaoProduto'):
             if not emitente:
+                # Extração Dinâmica do Emitente baseada nos cabeçalhos da planilha
                 emitente = {
                     'cnpj': str(row.get('CnpjEmitente') or ''),
                     'razao': str(row.get('RazaoSocialEmitente') or 'Não informado'),
-                    'ie': str(row.get('InscricaoEstadualEmitente') or '')
+                    'fantasia': str(row.get('NomeFantasiaEmitente') or row.get('RazaoSocialEmitente') or ''),
+                    'ie': str(row.get('InscricaoEstadualEmitente') or ''),
+                    'logradouro': str(row.get('LogradouroEmitente') or 'Rua não informada'),
+                    'numero': str(row.get('NumeroEmitente') or 'S/N'),
+                    'bairro': str(row.get('BairroEmitente') or 'Bairro não informado'),
+                    'cMun': str(row.get('CodigoMunicipioEmitente') or '4209102'), # Joinville como fallback
+                    'xMun': str(row.get('MunicipioEmitente') or 'Joinville'),
+                    'uf': str(row.get('UfEmitente') or 'SC'),
+                    'cep': str(row.get('CepEmitente') or ''),
+                    'fone': str(row.get('TelefoneEmitente') or ''),
+                    'crt': str(row.get('CrtEmitente') or '1') # 1=Simples Nacional
                 }
             
             if chave not in notas:
@@ -61,12 +72,15 @@ def extrair_dados_planilha(arquivo_bytes):
             
     return notas, emitente
 
-def gerar_xml(chave, nota):
+def gerar_xml(chave, nota, emit):
     data = nota['dataEmissao']
     if isinstance(data, datetime): data_str = data.strftime('%Y-%m-%d')
     else: data_str = str(data)[:10]
     
-    xml_str = f'''<?xml version="1.0" encoding="utf-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe Id="NFe{chave}" versao="4.00"><ide><cUF>42</cUF><cNF>{str(nota['numero']).zfill(8)}</cNF><natOp>VENDA DE MERCADORIAS</natOp><mod>65</mod><serie>{nota['serie']}</serie><nNF>{nota['numero']}</nNF><dhEmi>{data_str}T20:10:12-03:00</dhEmi><tpNF>1</tpNF><idDest>1</idDest><cMunFG>4209102</cMunFG><tpImp>4</tpImp><tpEmis>1</tpEmis><cDV>6</cDV><tpAmb>1</tpAmb><finNFe>1</finNFe><indFinal>1</indFinal><indPres>1</indPres><procEmi>0</procEmi><verProc>1.00</verProc></ide><emit><CNPJ>{nota['cnpjEmitente']}</CNPJ><xNome>DNA RESTAURANTE LTDA</xNome><xFant>DNA SUSHI</xFant><enderEmit><xLgr>Rua Monsenhor Gercino</xLgr><nro>1285</nro><xBairro>Itaum</xBairro><cMun>4209102</cMun><xMun>Joinville</xMun><UF>SC</UF><CEP>89210009</CEP><cPais>1058</cPais><xPais>BRASIL</xPais><fone>47991986628</fone></enderEmit><IE>262605775</IE><CRT>1</CRT></emit>'''
+    # cUF extraído dinamicamente (primeiros 2 dígitos do código do município)
+    cUF = emit['cMun'][:2] if emit['cMun'] else '42'
+    
+    xml_str = f'''<?xml version="1.0" encoding="utf-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe Id="NFe{chave}" versao="4.00"><ide><cUF>{cUF}</cUF><cNF>{str(nota['numero']).zfill(8)}</cNF><natOp>VENDA DE MERCADORIAS</natOp><mod>65</mod><serie>{nota['serie']}</serie><nNF>{nota['numero']}</nNF><dhEmi>{data_str}T20:10:12-03:00</dhEmi><tpNF>1</tpNF><idDest>1</idDest><cMunFG>{emit['cMun']}</cMunFG><tpImp>4</tpImp><tpEmis>1</tpEmis><cDV>6</cDV><tpAmb>1</tpAmb><finNFe>1</finNFe><indFinal>1</indFinal><indPres>1</indPres><procEmi>0</procEmi><verProc>1.00</verProc></ide><emit><CNPJ>{emit['cnpj']}</CNPJ><xNome>{emit['razao']}</xNome><xFant>{emit['fantasia']}</xFant><enderEmit><xLgr>{emit['logradouro']}</xLgr><nro>{emit['numero']}</nro><xBairro>{emit['bairro']}</xBairro><cMun>{emit['cMun']}</cMun><xMun>{emit['xMun']}</xMun><UF>{emit['uf']}</UF><CEP>{emit['cep']}</CEP><cPais>1058</cPais><xPais>BRASIL</xPais><fone>{emit['fone']}</fone></enderEmit><IE>{emit['ie']}</IE><CRT>{emit['crt']}</CRT></emit>'''
     
     total_prod=total_frete=total_seg=total_desc=total_outro=0
     for idx,item in enumerate(nota['itens'],1):
@@ -176,20 +190,17 @@ if up:
                 st.dataframe(df_comp, use_container_width=True, hide_index=True)
 
             # ==========================================
-            # 3. MOTOR DE EXPORTAÇÃO (TOTALIZADOR DINÂMICO)
+            # 3. MOTOR DE EXPORTAÇÃO (TOTALIZADOR DINÂMICO E FORMATADO)
             # ==========================================
             st.write("---")
             st.subheader("📦 Exportação")
             
             excel_buffer = io.BytesIO()
             with pd.ExcelWriter(excel_buffer, engine='openpyxl') as writer:
-                # Criamos a base de dados
                 resumo.to_excel(writer, sheet_name='Por CFOP', index=False)
                 df_comp.to_excel(writer, sheet_name='Completo', index=False)
                 
                 workbook = writer.book
-                
-                # Estilos
                 header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
                 total_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
                 header_font = Font(color="FFFFFF", bold=True)
@@ -198,39 +209,29 @@ if up:
                 
                 for sheet_name in workbook.sheetnames:
                     worksheet = workbook[sheet_name]
-                    
-                    # 1. REMOVER LINHAS DE GRADE
                     worksheet.sheet_view.showGridLines = False
-                    
-                    # 2. INSERIR LINHA DE TOTAL NO TOPO
                     worksheet.insert_rows(1)
                     worksheet['A1'] = "TOTAIS FILTRADOS:"
                     worksheet['A1'].font = total_font
                     worksheet['A1'].fill = total_fill
                     
                     max_row = worksheet.max_row
-                    
-                    # 3. ESTILIZAR CABEÇALHO (Agora na Linha 2) E TOTALIZADOR
                     for cell in worksheet["2:2"]:
                         cell.fill = header_fill
                         cell.font = header_font
                         cell.alignment = align_center
                     
-                    # 4. APLICAR SUBTOTAL DINÂMICO
                     for col in worksheet.columns:
                         col_letter = get_column_letter(col[0].column)
                         header_name = str(worksheet[f"{col_letter}2"].value)
-                        
-                        # Verifica colunas financeiras
                         finance_cols = ['Bruto', 'Desc', 'Liquido', 'ICMS', 'Frete', 'Seg', 'Outras', 'Valor']
+                        
                         if any(f in header_name for f in finance_cols):
-                            # SUBTOTAL 9 ignora linhas filtradas
                             worksheet[f"{col_letter}1"] = f"=SUBTOTAL(9, {col_letter}3:{col_letter}{max_row})"
                             worksheet[f"{col_letter}1"].number_format = '"R$" #,##0.00'
                             worksheet[f"{col_letter}1"].font = total_font
                             worksheet[f"{col_letter}1"].fill = total_fill
                         
-                        # Ajuste de largura e filtro
                         max_length = 0
                         for cell in col:
                             try:
@@ -238,23 +239,22 @@ if up:
                             except: pass
                             if cell.row > 2 and any(f in header_name for f in finance_cols):
                                 cell.number_format = '"R$" #,##0.00'
-                                
                         worksheet.column_dimensions[col_letter].width = max_length + 3
                     
-                    # Congelar no cabeçalho e aplicar auto filtro
                     worksheet.freeze_panes = "A3"
                     worksheet.auto_filter.ref = f"A2:{get_column_letter(worksheet.max_column)}{max_row}"
 
             zip_buf = io.BytesIO()
             with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as z:
                 for chave, nota in notas.items():
-                    z.writestr(f"xmls/NFe_{nota['numero']}.xml", gerar_xml(chave, nota))
+                    # PASSANDO O EMITENTE DINÂMICO PARA O GERADOR DE XML
+                    z.writestr(f"xmls/NFe_{nota['numero']}.xml", gerar_xml(chave, nota, emitente))
                 z.writestr("Relatorio_Fiscal_Dinamico.xlsx", excel_buffer.getvalue())
             
             st.download_button(
                 label="⬇️ BAIXAR PACOTE COMPLETO", 
                 data=zip_buf.getvalue(), 
-                file_name=f"Relatorio_Fiscal_{datetime.now():%Y%m%d}.zip",
+                file_name=f"Pacote_Fiscal_{datetime.now():%Y%m%d}.zip",
                 type="primary",
                 use_container_width=True
             )
