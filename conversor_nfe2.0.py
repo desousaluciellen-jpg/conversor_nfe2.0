@@ -90,12 +90,11 @@ def gerar_xml(chave, nota, emit):
     return xml_str
 
 # ==========================================
-# 2. INTERFACE WEB (LAYOUT TURBINADO)
+# 2. INTERFACE WEB (LAYOUT PROFISSIONAL)
 # ==========================================
 
 st.set_page_config(page_title="Central XML Fiscal", page_icon="📄", layout="wide")
 
-# CSS para Dark Mode Profissional
 st.markdown("""
 <style>
     [data-testid="stSidebar"] { background-color: #111; border-right: 1px solid #333; }
@@ -107,7 +106,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# --- SIDEBAR: AÇÕES ---
+# --- SIDEBAR ---
 with st.sidebar:
     st.title("⚙️ Ações")
     up = st.file_uploader("1. Importar Planilha SAT", type="xlsx")
@@ -121,7 +120,6 @@ else:
     with st.spinner("Analisando dados..."):
         notas, emitente = extrair_dados_planilha(up.getvalue())
         
-        # Estruturação de Dados
         lista_completa = []
         for chave, nota in notas.items():
             for it in nota['itens']:
@@ -133,14 +131,12 @@ else:
                 })
         df_full = pd.DataFrame(lista_completa)
         
-        # Métricas de Cabeçalho
         total_bruto = df_full['VALOR BRUTO'].sum()
         total_desc = df_full['DESCONTOS'].sum()
         total_liq = df_full['VALOR LÍQUIDO'].sum()
         
         st.markdown(f'''<div class="hero"><div><h1 style="margin:0">Central XML Fiscal</h1><p style="margin:0;opacity:.8">Emitente: {emitente["razao"]} | CNPJ: {emitente["cnpj"]}</p></div></div>''', unsafe_allow_html=True)
 
-        # Cards Profissionais
         c1, c2, c3, c4 = st.columns(4)
         cards = [
             ("Quantidade de Notas", len(notas)),
@@ -156,7 +152,6 @@ else:
         tab1, tab2 = st.tabs(["📊 Dashboard Fiscal", "📋 Base Completa Extraída"])
 
         with tab1:
-            # Resumo por CFOP
             resumo_cfop = df_full.groupby('CFOP').agg({
                 'VALOR BRUTO': 'sum', 'DESCONTOS': 'sum', 'VALOR LÍQUIDO': 'sum', 'BC ICMS': 'sum', 'ICMS': 'sum'
             }).reset_index()
@@ -165,17 +160,11 @@ else:
             
             with col_a:
                 st.subheader("Resumo por CFOP")
-                # Formatação BR para exibição na tabela
                 df_view = resumo_cfop.copy()
                 cols_fin = ['VALOR BRUTO', 'DESCONTOS', 'VALOR LÍQUIDO', 'BC ICMS', 'ICMS']
                 for c in cols_fin:
                     df_view[c] = df_view[c].apply(lambda x: f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
-                
-                # Interatividade via Seleção
-                event = st.dataframe(
-                    df_view, use_container_width=True, hide_index=True, 
-                    selection_mode="single_row", on_select="rerun"
-                )
+                st.dataframe(df_view, use_container_width=True, hide_index=True)
             
             with col_b:
                 st.subheader("Representatividade CFOP")
@@ -183,11 +172,13 @@ else:
                 fig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font_color='white', margin=dict(t=0, b=0, l=0, r=0))
                 st.plotly_chart(fig, use_container_width=True)
 
-            # --- LÓGICA DE DETALHAMENTO (DRILL-DOWN) ---
-            if event and event.selection.rows:
-                idx = event.selection.rows[0]
-                cfop_selecionado = resumo_cfop.iloc[idx]['CFOP']
-                st.success(f"🔎 Detalhando Notas do CFOP {cfop_selecionado}")
+            # --- DETALHAMENTO POR SELEÇÃO (ESTÁVEL) ---
+            st.divider()
+            st.subheader("🔎 Detalhamento por CFOP")
+            cfop_selecionado = st.selectbox("Selecione um CFOP para analisar as notas correspondentes:", 
+                                            ["Selecione..."] + list(resumo_cfop['CFOP'].unique()))
+
+            if cfop_selecionado != "Selecione...":
                 detalhe = df_full[df_full['CFOP'] == cfop_selecionado].copy()
                 for c in cols_fin:
                     detalhe[c] = detalhe[c].apply(lambda x: f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
@@ -200,7 +191,7 @@ else:
                 df_full_view[c] = df_full_view[c].apply(lambda x: f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
             st.dataframe(df_full_view, use_container_width=True, hide_index=True)
 
-        # --- EXPORTAÇÃO (NA SIDEBAR) ---
+        # --- EXPORTAÇÃO EXCEL ---
         excel_buf = io.BytesIO()
         with pd.ExcelWriter(excel_buf, engine='openpyxl') as writer:
             resumo_cfop.to_excel(writer, sheet_name='Resumo', index=False)
