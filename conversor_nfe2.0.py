@@ -176,63 +176,85 @@ if up:
                 st.dataframe(df_comp, use_container_width=True, hide_index=True)
 
             # ==========================================
-            # 3. MOTOR DE EXPORTAÇÃO PROFISSIONAL
+            # 3. MOTOR DE EXPORTAÇÃO (TOTALIZADOR DINÂMICO)
             # ==========================================
             st.write("---")
             st.subheader("📦 Exportação")
             
             excel_buffer = io.BytesIO()
             with pd.ExcelWriter(excel_buffer, engine='openpyxl') as writer:
+                # Criamos a base de dados
                 resumo.to_excel(writer, sheet_name='Por CFOP', index=False)
                 df_comp.to_excel(writer, sheet_name='Completo', index=False)
                 
-                # --- FORMATAÇÃO VISUAL DO EXCEL ---
                 workbook = writer.book
+                
+                # Estilos
                 header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+                total_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
                 header_font = Font(color="FFFFFF", bold=True)
+                total_font = Font(color="1E3A8A", bold=True)
                 align_center = Alignment(horizontal="center", vertical="center")
                 
                 for sheet_name in workbook.sheetnames:
                     worksheet = workbook[sheet_name]
-                    worksheet.freeze_panes = "A2"
-                    worksheet.auto_filter.ref = worksheet.dimensions
                     
-                    # Estiliza Cabeçalho
-                    for cell in worksheet["1:1"]:
+                    # 1. REMOVER LINHAS DE GRADE
+                    worksheet.sheet_view.showGridLines = False
+                    
+                    # 2. INSERIR LINHA DE TOTAL NO TOPO
+                    worksheet.insert_rows(1)
+                    worksheet['A1'] = "TOTAIS FILTRADOS:"
+                    worksheet['A1'].font = total_font
+                    worksheet['A1'].fill = total_fill
+                    
+                    max_row = worksheet.max_row
+                    
+                    # 3. ESTILIZAR CABEÇALHO (Agora na Linha 2) E TOTALIZADOR
+                    for cell in worksheet["2:2"]:
                         cell.fill = header_fill
                         cell.font = header_font
                         cell.alignment = align_center
-                        
-                    # Ajuste Automático e Formatação de Moeda
+                    
+                    # 4. APLICAR SUBTOTAL DINÂMICO
                     for col in worksheet.columns:
-                        max_length = 0
                         col_letter = get_column_letter(col[0].column)
-                        header_name = str(col[0].value)
+                        header_name = str(worksheet[f"{col_letter}2"].value)
                         
+                        # Verifica colunas financeiras
+                        finance_cols = ['Bruto', 'Desc', 'Liquido', 'ICMS', 'Frete', 'Seg', 'Outras', 'Valor']
+                        if any(f in header_name for f in finance_cols):
+                            # SUBTOTAL 9 ignora linhas filtradas
+                            worksheet[f"{col_letter}1"] = f"=SUBTOTAL(9, {col_letter}3:{col_letter}{max_row})"
+                            worksheet[f"{col_letter}1"].number_format = '"R$" #,##0.00'
+                            worksheet[f"{col_letter}1"].font = total_font
+                            worksheet[f"{col_letter}1"].fill = total_fill
+                        
+                        # Ajuste de largura e filtro
+                        max_length = 0
                         for cell in col:
                             try:
-                                if len(str(cell.value)) > max_length:
-                                    max_length = len(str(cell.value))
+                                if len(str(cell.value)) > max_length: max_length = len(str(cell.value))
                             except: pass
-                            
-                            # Aplica R$ para colunas financeiras
-                            if cell.row > 1:
-                                finance_cols = ['Bruto', 'Desc', 'Liquido', 'ICMS', 'Frete', 'Seg', 'Outras', 'Valor']
-                                if any(f in header_name for f in finance_cols):
-                                    cell.number_format = '"R$" #,##0.00'
-                                    
+                            if cell.row > 2 and any(f in header_name for f in finance_cols):
+                                cell.number_format = '"R$" #,##0.00'
+                                
                         worksheet.column_dimensions[col_letter].width = max_length + 3
+                    
+                    # Congelar no cabeçalho e aplicar auto filtro
+                    worksheet.freeze_panes = "A3"
+                    worksheet.auto_filter.ref = f"A2:{get_column_letter(worksheet.max_column)}{max_row}"
 
             zip_buf = io.BytesIO()
             with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as z:
                 for chave, nota in notas.items():
                     z.writestr(f"xmls/NFe_{nota['numero']}.xml", gerar_xml(chave, nota))
-                z.writestr("Relatorio_Analitico_Fiscal.xlsx", excel_buffer.getvalue())
+                z.writestr("Relatorio_Fiscal_Dinamico.xlsx", excel_buffer.getvalue())
             
             st.download_button(
-                label="⬇️ BAIXAR PACOTE COMPLETO (XMLs + Excel Profissional)", 
+                label="⬇️ BAIXAR PACOTE COMPLETO", 
                 data=zip_buf.getvalue(), 
-                file_name=f"Pacote_Fiscal_{datetime.now():%Y%m%d}.zip",
+                file_name=f"Relatorio_Fiscal_{datetime.now():%Y%m%d}.zip",
                 type="primary",
                 use_container_width=True
             )
