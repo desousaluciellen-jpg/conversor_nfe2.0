@@ -1,6 +1,5 @@
 import streamlit as st
 import openpyxl
-from collections import defaultdict
 from datetime import datetime
 import io
 import zipfile
@@ -25,19 +24,28 @@ def extrair_dados_planilha(arquivo_bytes):
     wb = openpyxl.load_workbook(io.BytesIO(arquivo_bytes))
     ws = wb.active
     headers = [ws.cell(1,c).value for c in range(1, ws.max_column+1)]
-    notas = defaultdict(lambda: {'serie':None,'numero':None,'dataEmissao':None,'cnpjEmitente':None,'itens':[]})
+    
+    # Utilizando dicionário padrão para não dar conflito com o cache do Streamlit
+    notas = {}
     emitente = {}
     
     for r in range(2, ws.max_row+1):
         row = {h: ws.cell(r,c).value for c,h in enumerate(headers,1)}
         chave = row.get('ChaveAcesso')
+        
         if chave and row.get('DescricaoProduto'):
             if not emitente:
                 emitente = {'cnpj':str(row.get('CnpjEmitente') or ''),'razao':str(row.get('RazaoSocialEmitente') or 'Não informado'),'ie':str(row.get('InscricaoEstadualEmitente') or '')}
+            
+            # Inicializa a estrutura da nota se for a primeira vez que vemos essa chave
+            if chave not in notas:
+                notas[chave] = {'serie':None,'numero':None,'dataEmissao':None,'cnpjEmitente':None,'itens':[]}
+                
             notas[chave]['serie'] = row.get('SerieDocumento')
             notas[chave]['numero'] = row.get('NumeroDocumento')
             notas[chave]['dataEmissao'] = row.get('DataEmissaoNfe')
             notas[chave]['cnpjEmitente'] = row.get('CnpjEmitente')
+            
             notas[chave]['itens'].append({
                 'codigo':row.get('Produto'),'descricao':row.get('DescricaoProduto'),'ncm':row.get('NcmProduto'),'cfop':row.get('CfopProduto'),
                 'quantidade':to_float(row.get('QuantidadeUnidadeComercial')),'valorUnitario':to_float(row.get('ValorUnitarioComercial')),
@@ -46,6 +54,7 @@ def extrair_dados_planilha(arquivo_bytes):
                 'valorIcmsBc':to_float(row.get('ValorIcmsBc')),'valorIcms':to_float(row.get('ValorIcms')),
                 'icmsTag':row.get('TipoIcmsTag'),'icmsTributacao':row.get('IcmsTributacao')
             })
+            
     return notas, emitente
 
 def gerar_xml(chave, nota):
@@ -89,7 +98,7 @@ try:
 except: 
     icon = "📄"
 
-# AQUI ESTÁ A CORREÇÃO PRINCIPAL: Bloco de CSS puramente como texto, sem o formatador Python.
+# Estilo CSS seguro (sem f-string para não conflitar com as chaves)
 st.markdown("""
 <style>
 .hero { background: linear-gradient(135deg, #1e3a8a, #3b82f6); padding: 1.6rem 2rem; border-radius: 16px; color: white; display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
@@ -98,7 +107,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# O hero banner abaixo recebe a variável 'icon', por isso mantém a f-string de forma segura.
 st.markdown(f'<div class="hero">{icon}<div><h1 style="margin:0">Central XML Fiscal</h1><p style="margin:0;opacity:.9">Importe sua planilha de itens SAT e converta seus dados do Excel em arquivos XML prontos para o seu sistema contábil.</p></div></div>', unsafe_allow_html=True)
 
 up = st.file_uploader("Selecione a Planilha (.xlsx)", type="xlsx")
