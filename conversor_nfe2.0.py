@@ -1,109 +1,180 @@
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-    <meta charset="UTF-8">
-    <title>Central XML Fiscal (Versão Refatorada)</title>
-    <style>
-        /* Estilos base simulando o tema claro padrão do Streamlit */
-        body { font-family: "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: #FFFFFF; margin: 0; padding: 3rem 5rem; color: #31333F; }
-        
-        /* CSS Customizado (Hero e Métricas) */
-        .hero { background: linear-gradient(135deg, #1e3a8a, #3b82f6); padding: 1.6rem 2rem; border-radius: 16px; color: white; display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
-        .metric-card { background: white; padding: 1rem; border-radius: 12px; border: 1px solid #e5e7eb; text-align: center; flex: 1; box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
-        .metric-value { font-size: 1.6rem; font-weight: 700; color: #1e3a8a; margin-top: 0.5rem; }
-        
-        /* Layout simulado do Streamlit */
-        .st-info { background-color: #e8f0fe; color: #1e4620; padding: 1rem; border-radius: 0.5rem; margin-bottom: 1.5rem; display: flex; gap: 0.5rem; align-items: center; border: 1px solid #b6d4fe; }
-        .columns-4 { display: flex; gap: 1rem; margin-bottom: 2rem; }
-        .columns-2 { display: flex; gap: 2rem; }
-        .col-left { flex: 1.2; }
-        .col-right { flex: 1; }
-        
-        /* Simulação do Uploader Carregado */
-        .uploader-loaded { border: 1px solid #e6e6e6; border-radius: 0.5rem; padding: 1rem; margin-bottom: 1.5rem; background: #f8f9fa; display: flex; align-items: center; gap: 1rem; font-size: 14px; }
-        
-        /* Elementos de Tabela e Gráfico */
-        table { width: 100%; border-collapse: collapse; font-size: 14px; border: 1px solid #f0f0f0; }
-        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #f0f0f0; }
-        th { background-color: #f9f9f9; font-weight: 600; color: #555; }
-        .chart-placeholder { background: #fafafa; border: 1px solid #eee; border-radius: 8px; height: 300px; display: flex; align-items: center; justify-content: center; color: #aaa; font-style: italic; }
-        
-        /* --- NOVIDADES DESTA VERSÃO --- */
-        
-        /* Simulação das Abas (st.tabs) */
-        .tabs-container { border-bottom: 1px solid #ddd; margin-bottom: 1.5rem; display: flex; gap: 1.5rem; }
-        .tab { padding: 0.7rem 0.5rem; color: #737373; font-size: 1.1rem; cursor: pointer; position: relative; }
-        .tab.active { color: #31333F; font-weight: 600; }
-        .tab.active::after { content: ''; position: absolute; bottom: -1px; left: 0; right: 0; height: 3px; background-color: #FF4B4B; border-radius: 3px 3px 0 0; }
-        
-        /* Divisória e Botão Primário (Download) */
-        hr { border: 0; border-top: 1px solid #e6e6e6; margin: 2.5rem 0; }
-        .st-button-primary { background-color: #FF4B4B; color: white; padding: 0.8rem 1.5rem; border: none; border-radius: 0.5rem; font-size: 1.1rem; cursor: pointer; width: 100%; text-align: center; display: block; font-weight: 500; transition: background-color 0.2s; box-shadow: 0 2px 4px rgba(255, 75, 75, 0.2); }
-        .st-button-primary:hover { background-color: #ff3333; }
-    </style>
-</head>
-<body>
+import streamlit as st
+import openpyxl
+from collections import defaultdict
+from datetime import datetime
+import io
+import zipfile
+import pandas as pd
+import plotly.express as px
+import base64
 
-    <div class="hero">
-        <span style="font-size: 2.5rem;">📄</span>
-        <div>
-            <h1 style="margin:0; font-size: 2rem;">Central XML Fiscal</h1>
-            <p style="margin:0;opacity:.9; font-size: 1.1rem;">Importe sua planilha de itens SAT e converta seus dados do Excel em arquivos XML prontos para o seu sistema contábil.</p>
-        </div>
-    </div>
+# ==========================================
+# 1. FUNÇÕES DE PROCESSAMENTO COM CACHE
+# ==========================================
 
-    <div class="uploader-loaded">
-        <span style="font-size: 20px;">📄</span>
-        <div style="flex-grow: 1;">
-            <strong>Planilha_Vendas_Abril.xlsx</strong><br>
-            <small style="color: #666;">1.2 MB</small>
-        </div>
-        <button style="border:none; background:none; color: #FF4B4B; cursor:pointer; font-weight: bold;">✕ Remover file</button>
-    </div>
+def to_float(v):
+    if pd.isna(v) or v == '': return 0.0
+    if isinstance(v, (int, float)): return float(v)
+    try: 
+        return float(str(v).strip().replace('.', '').replace(',', '.'))
+    except (ValueError, TypeError): 
+        return 0.0
 
-    <div class="st-info">
-        🏢 <span><strong>Emitente:</strong> DNA RESTAURANTE LTDA • <strong>CNPJ:</strong> 00.000.000/0001-00 • <strong>Período:</strong> 01/04/2026 a 18/04/2026</span>
-    </div>
-
-    <div class="columns-4">
-        <div class="metric-card"><div style="color: #555;">Notas</div><div class="metric-value">142</div></div>
-        <div class="metric-card"><div style="color: #555;">Bruto</div><div class="metric-value">R$ 52.400,00</div></div>
-        <div class="metric-card"><div style="color: #555;">Descontos</div><div class="metric-value">R$ 1.150,00</div></div>
-        <div class="metric-card"><div style="color: #555;">Líquido</div><div class="metric-value">R$ 51.250,00</div></div>
-    </div>
-
-    <hr style="margin: 1.5rem 0;">
-
-    <div class="tabs-container">
-        <div class="tab active">📊 Dashboard Fiscal</div>
-        <div class="tab">📋 Base Completa Extraída</div>
-    </div>
-
-    <div class="columns-2">
-        <div class="col-left">
-            <h3 style="margin-top: 0; font-weight: 600; color: #31333F; font-size: 1.2rem;">Resumo por CFOP</h3>
-            <table>
-                <tr><th>cfop</th><th>Qtde_Itens</th><th>Valor_Bruto</th><th>Descontos</th><th>Valor_Liquido</th></tr>
-                <tr><td>5102</td><td>85</td><td>30000.00</td><td>650.00</td><td>29350.00</td></tr>
-                <tr><td>5405</td><td>57</td><td>22400.00</td><td>500.00</td><td>21900.00</td></tr>
-            </table>
-        </div>
-        <div class="col-right">
-            <h3 style="margin-top: 0; font-weight: 600; color: #31333F; font-size: 1.2rem;">Representatividade CFOP</h3>
-            <div class="chart-placeholder">
-                [ Gráfico de Pizza Plotly Renderizado Aqui ]
-            </div>
-        </div>
-    </div>
-
-    <hr>
-
-    <h3 style="margin-top: 0; font-weight: 600; color: #31333F; font-size: 1.4rem;">📦 Exportação</h3>
-    <p style="color: #555; margin-bottom: 1.5rem;">Seus arquivos XML e o relatório em Excel estão prontos para download.</p>
+@st.cache_data(show_spinner=False)
+def extrair_dados_planilha(arquivo_bytes):
+    wb = openpyxl.load_workbook(io.BytesIO(arquivo_bytes))
+    ws = wb.active
+    headers = [ws.cell(1,c).value for c in range(1, ws.max_column+1)]
+    notas = defaultdict(lambda: {'serie':None,'numero':None,'dataEmissao':None,'cnpjEmitente':None,'itens':[]})
+    emitente = {}
     
-    <div class="st-button-primary">
-        ⬇️ BAIXAR PACOTE COMPLETO (XMLs + Excel)
-    </div>
+    for r in range(2, ws.max_row+1):
+        row = {h: ws.cell(r,c).value for c,h in enumerate(headers,1)}
+        chave = row.get('ChaveAcesso')
+        if chave and row.get('DescricaoProduto'):
+            if not emitente:
+                emitente = {'cnpj':str(row.get('CnpjEmitente') or ''),'razao':str(row.get('RazaoSocialEmitente') or 'Não informado'),'ie':str(row.get('InscricaoEstadualEmitente') or '')}
+            notas[chave]['serie'] = row.get('SerieDocumento')
+            notas[chave]['numero'] = row.get('NumeroDocumento')
+            notas[chave]['dataEmissao'] = row.get('DataEmissaoNfe')
+            notas[chave]['cnpjEmitente'] = row.get('CnpjEmitente')
+            notas[chave]['itens'].append({
+                'codigo':row.get('Produto'),'descricao':row.get('DescricaoProduto'),'ncm':row.get('NcmProduto'),'cfop':row.get('CfopProduto'),
+                'quantidade':to_float(row.get('QuantidadeUnidadeComercial')),'valorUnitario':to_float(row.get('ValorUnitarioComercial')),
+                'valorTotal':to_float(row.get('ValorTotalProduto')),'valorFrete':to_float(row.get('ValorFrete')),'valorSeguro':to_float(row.get('ValorSeguro')),
+                'valorDesconto':to_float(row.get('ValorDesconto')),'valorOutras':to_float(row.get('ValorOutrasDespesas')),
+                'valorIcmsBc':to_float(row.get('ValorIcmsBc')),'valorIcms':to_float(row.get('ValorIcms')),
+                'icmsTag':row.get('TipoIcmsTag'),'icmsTributacao':row.get('IcmsTributacao')
+            })
+    return notas, emitente
 
-</body>
-</html>
+def gerar_xml(chave, nota):
+    data = nota['dataEmissao']
+    if isinstance(data, datetime): data_str = data.strftime('%Y-%m-%d')
+    else: data_str = str(data)[:10]
+    xml_str = f'''<?xml version="1.0" encoding="utf-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe Id="NFe{chave}" versao="4.00"><ide><cUF>42</cUF><cNF>{str(nota['numero']).zfill(8)}</cNF><natOp>VENDA DE MERCADORIAS</natOp><mod>65</mod><serie>{nota['serie']}</serie><nNF>{nota['numero']}</nNF><dhEmi>{data_str}T20:10:12-03:00</dhEmi><tpNF>1</tpNF><idDest>1</idDest><cMunFG>4209102</cMunFG><tpImp>4</tpImp><tpEmis>1</tpEmis><cDV>6</cDV><tpAmb>1</tpAmb><finNFe>1</finNFe><indFinal>1</indFinal><indPres>1</indPres><procEmi>0</procEmi><verProc>1.00</verProc></ide><emit><CNPJ>{nota['cnpjEmitente']}</CNPJ><xNome>DNA RESTAURANTE LTDA</xNome><xFant>DNA SUSHI</xFant><enderEmit><xLgr>Rua Monsenhor Gercino</xLgr><nro>1285</nro><xBairro>Itaum</xBairro><cMun>4209102</cMun><xMun>Joinville</xMun><UF>SC</UF><CEP>89210009</CEP><cPais>1058</cPais><xPais>BRASIL</xPais><fone>47991986628</fone></enderEmit><IE>262605775</IE><CRT>1</CRT></emit>'''
+    total_prod=total_frete=total_seg=total_desc=total_outro=0
+    for idx,item in enumerate(nota['itens'],1):
+        total_prod+=item['valorTotal'];total_frete+=item.get('valorFrete',0);total_seg+=item.get('valorSeguro',0);total_desc+=item.get('valorDesconto',0);total_outro+=item.get('valorOutras',0)
+        icms_tag=item.get('icmsTag','ICMSSN500')
+        if icms_tag=='ICMSSN102':
+            icms_xml='''<ICMS><ICMSSN102><orig>0</orig><CSOSN>102</CSOSN></ICMSSN102></ICMS>'''
+            pis_xml='''<PIS><PISOutr><CST>49</CST><qBCProd>0.0000</qBCProd><vAliqProd>0.0000</vAliqProd><vPIS>0.00</vPIS></PISOutr></PIS>'''
+            cofins_xml='''<COFINS><COFINSOutr><CST>49</CST><vBC>0.00</vBC><pCOFINS>0.00</pCOFINS><vCOFINS>0.00</vCOFINS></COFINSOutr></COFINS>'''
+        else:
+            icms_xml='''<ICMS><ICMSSN500><orig>0</orig><CSOSN>500</CSOSN><vBCSTRet>0.00</vBCSTRet><pST>0.00</pST><vICMSSTRet>0.00</vICMSSTRet></ICMSSN500></ICMS>'''
+            pis_xml='''<PIS><PISNT><CST>04</CST></PISNT></PIS>'''
+            cofins_xml='''<COFINS><COFINSNT><CST>04</CST></COFINSNT></COFINS>'''
+        prod_xml=f'''<prod><cProd>{item['codigo']}</cProd><cEAN>SEM GTIN</cEAN><xProd>{item['descricao']}</xProd><NCM>{item['ncm']}</NCM><CFOP>{item['cfop']}</CFOP><uCom>UN</uCom><qCom>{item['quantidade']:.2f}</qCom><vUnCom>{item['valorUnitario']:.2f}</vUnCom><vProd>{item['valorTotal']:.2f}</vProd><cEANTrib>SEM GTIN</cEANTrib><uTrib>UN</uTrib><qTrib>{item['quantidade']:.2f}</qTrib><vUnTrib>{item['valorUnitario']:.2f}</vUnTrib>'''
+        if item.get('valorFrete',0)>0: prod_xml+=f'''<vFrete>{item['valorFrete']:.2f}</vFrete>'''
+        if item.get('valorSeguro',0)>0: prod_xml+=f'''<vSeg>{item['valorSeguro']:.2f}</vSeg>'''
+        if item.get('valorDesconto',0)>0: prod_xml+=f'''<vDesc>{item['valorDesconto']:.2f}</vDesc>'''
+        if item.get('valorOutras',0)>0: prod_xml+=f'''<vOutro>{item['valorOutras']:.2f}</vOutro>'''
+        prod_xml+='''<indTot>1</indTot></prod>'''
+        xml_str+=f'''<det nItem="{idx}">{prod_xml}<imposto>{icms_xml}{pis_xml}{cofins_xml}</imposto></det>'''
+    vNF=total_prod+total_frete+total_seg+total_outro-total_desc
+    xml_str+=f'''<total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vICMSDeson>0.00</vICMSDeson><vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST><vFCPST>0.00</vFCPST><vFCPSTRet>0.00</vFCPSTRet><vProd>{total_prod:.2f}</vProd><vFrete>{total_frete:.2f}</vFrete><vSeg>{total_seg:.2f}</vSeg><vDesc>{total_desc:.2f}</vDesc><vII>0.00</vII><vIPI>0.00</vIPI><vIPIDevol>0.00</vIPIDevol><vPIS>0.00</vPIS><vCOFINS>0.00</vCOFINS><vOutro>{total_outro:.2f}</vOutro><vNF>{vNF:.2f}</vNF></ICMSTot></total><transp><modFrete>9</modFrete></transp><pag><detPag><tPag>04</tPag><vPag>{vNF:.2f}</vPag><card><tpIntegra>2</tpIntegra></card></detPag></pag></infNFe></NFe></nfeProc>'''
+    return xml_str
+
+
+# ==========================================
+# 2. INTERFACE DE USUÁRIO (STREAMLIT)
+# ==========================================
+
+st.set_page_config(page_title="Central XML Fiscal", page_icon="📄", layout="wide")
+
+try:
+    with open("xml_icon.png","rb") as f: 
+        icon = f'<img src="data:image/png;base64,{base64.b64encode(f.read()).decode()}" width="68" style="flex-shrink:0">'
+except: 
+    icon = "📄"
+
+# AQUI ESTÁ A CORREÇÃO PRINCIPAL: Bloco de CSS puramente como texto, sem o formatador Python.
+st.markdown("""
+<style>
+.hero { background: linear-gradient(135deg, #1e3a8a, #3b82f6); padding: 1.6rem 2rem; border-radius: 16px; color: white; display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
+.metric-card { background: white; padding: 1rem; border-radius: 12px; border: 1px solid #e5e7eb; text-align: center; }
+.metric-value { font-size: 1.6rem; font-weight: 700; color: #1e3a8a; }
+</style>
+""", unsafe_allow_html=True)
+
+# O hero banner abaixo recebe a variável 'icon', por isso mantém a f-string de forma segura.
+st.markdown(f'<div class="hero">{icon}<div><h1 style="margin:0">Central XML Fiscal</h1><p style="margin:0;opacity:.9">Importe sua planilha de itens SAT e converta seus dados do Excel em arquivos XML prontos para o seu sistema contábil.</p></div></div>', unsafe_allow_html=True)
+
+up = st.file_uploader("Selecione a Planilha (.xlsx)", type="xlsx")
+
+if up:
+    with st.spinner("Lendo e estruturando dados fiscais..."):
+        try:
+            notas, emitente = extrair_dados_planilha(up.getvalue())
+            
+            itens = [i for n in notas.values() for i in n['itens']]
+            df = pd.DataFrame(itens)
+            
+            total_bruto = df['valorTotal'].sum()
+            total_desc = df['valorDesconto'].sum()
+            total_liq = total_bruto - total_desc
+            
+            datas = pd.to_datetime([n['dataEmissao'] for n in notas.values()], errors='coerce').dropna()
+            periodo = f"{datas.min():%d/%m/%Y} a {datas.max():%d/%m/%Y}" if not datas.empty else "-"
+            
+            resumo = df.groupby('cfop').agg(Qtde_Itens=('valorTotal','count'),Valor_Bruto=('valorTotal','sum'),Descontos=('valorDesconto','sum')).reset_index()
+            resumo['Valor_Liquido'] = resumo['Valor_Bruto'] - resumo['Descontos']
+
+            # Cabeçalho Informativo
+            st.info(f"**Emitente:** {emitente['razao']} • **CNPJ:** {emitente['cnpj']} • **Período:** {periodo}", icon="🏢")
+            
+            # Métricas
+            c1, c2, c3, c4 = st.columns(4)
+            for col, lab, val in zip([c1,c2,c3,c4], ["Notas", "Bruto", "Descontos", "Líquido"], [len(notas), total_bruto, total_desc, total_liq]):
+                formatted_val = "R$ {:,.2f}".format(val).replace(',', 'X').replace('.', ',').replace('X', '.') if lab != "Notas" else val
+                col.markdown(f'<div class="metric-card"><div>{lab}</div><div class="metric-value">{formatted_val}</div></div>', unsafe_allow_html=True)
+
+            st.write("---")
+
+            # ABAS DE NAVEGAÇÃO
+            aba_dash, aba_dados = st.tabs(["📊 Dashboard Fiscal", "📋 Base Completa Extraída"])
+            
+            with aba_dash:
+                a, b = st.columns([1.2, 1])
+                with a: 
+                    st.subheader("Resumo por CFOP")
+                    st.dataframe(resumo, use_container_width=True, hide_index=True)
+                with b: 
+                    st.subheader("Representatividade CFOP")
+                    st.plotly_chart(px.pie(resumo, names='cfop', values='Valor_Liquido', hole=0.4), use_container_width=True)
+
+            with aba_dados:
+                st.subheader("Detalhamento dos Itens")
+                completo = []
+                for chave, nota in notas.items():
+                    for it in nota['itens']:
+                        completo.append({'Chave':chave,'Nº':nota['numero'],'CFOP':it['cfop'],'Produto':it['descricao'],'Bruto':it['valorTotal'],'Desc':it['valorDesconto'],'Frete':it['valorFrete'],'Seg':it['valorSeguro'],'Outras':it['valorOutras'],'Liquido':it['valorTotal']+it['valorFrete']+it['valorSeguro']+it['valorOutras']-it['valorDesconto'],'BC ICMS':it['valorIcmsBc'],'ICMS':it['valorIcms'],'CST':it['icmsTributacao']})
+                df_comp = pd.DataFrame(completo)
+                st.dataframe(df_comp, use_container_width=True, hide_index=True)
+
+            # Exportação
+            st.write("---")
+            st.subheader("📦 Exportação")
+            
+            excel = io.BytesIO()
+            with pd.ExcelWriter(excel, engine='openpyxl') as w:
+                resumo.to_excel(w, sheet_name='Por CFOP', index=False)
+                df_comp.to_excel(w, sheet_name='Completo', index=False)
+
+            zip_buf = io.BytesIO()
+            with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as z:
+                for chave, nota in notas.items():
+                    z.writestr(f"xmls/NFe_{nota['numero']}.xml", gerar_xml(chave, nota))
+                z.writestr("Relatorio_Analise.xlsx", excel.getvalue())
+            
+            st.download_button(
+                label="⬇️ BAIXAR PACOTE COMPLETO (XMLs + Excel)", 
+                data=zip_buf.getvalue(), 
+                file_name=f"Pacote_Fiscal_{datetime.now():%Y%m%d}.zip",
+                type="primary",
+                use_container_width=True
+            )
+
+        except Exception as e:
+            st.error(f"Ocorreu um erro ao processar a planilha. Verifique se o formato das colunas está correto. \n\nErro técnico: {e}")
