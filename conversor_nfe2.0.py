@@ -9,7 +9,7 @@ import zipfile
 import pandas as pd
 import plotly.express as px
 import base64
-import requests
+import requests  # NOVO: Biblioteca para buscar dados na internet
 
 # ==========================================
 # 1. FUNÇÕES DE APOIO E FORMATAÇÃO
@@ -36,66 +36,97 @@ def extrair_dados_planilha(arquivo_bytes):
     for r in range(2, ws.max_row+1):
         row = {h: ws.cell(r,c).value for c,h in enumerate(headers,1)}
         chave = row.get('ChaveAcesso')
-        if not chave: continue
         
-        doc_dest = str(row.get('CnpjDestinatario') or row.get('CpfDestinatario') or '')
-        nome_dest = str(row.get('RazaoSocialDestinatario') or 'CONSUMIDOR FINAL')
-        
-        if not emitente:
-            cnpj_limpo = ''.join(filter(str.isdigit, str(row.get('CnpjEmitente') or '')))
-            try:
-                resp = requests.get(f"https://brasilapi.com.br/api/cnpj/v1/{cnpj_limpo}", timeout=3)
-                if resp.status_code == 200:
-                    d = resp.json()
-                    emitente = {
-                        'cnpj': cnpj_limpo, 'razao': d.get('razao_social'), 'fantasia': d.get('nome_fantasia') or d.get('razao_social'),
-                        'ie': str(row.get('InscricaoEstadualEmitente') or ''), 'logradouro': d.get('logradouro'),
-                        'numero': d.get('numero'), 'bairro': d.get('bairro'), 'cMun': str(d.get('codigo_municipio_ibge')),
-                        'xMun': d.get('municipio'), 'uf': d.get('uf'), 'cep': str(d.get('cep')), 'crt': str(row.get('CrtEmitente') or '1')
-                    }
-            except: pass
+        if chave and row.get('DescricaoProduto'):
+            
+            # --- NOVO: BUSCA INTELIGENTE DO EMITENTE VIA API DA RECEITA FEDERAL ---
             if not emitente:
-                emitente = {'cnpj': cnpj_limpo, 'razao': str(row.get('RazaoSocialEmitente')), 'ie': str(row.get('InscricaoEstadualEmitente')), 'uf': 'SC', 'cMun': '4209102', 'xMun': 'Joinville', 'crt': '1'}
+                cnpj_bruto = str(row.get('CnpjEmitente') or '')
+                cnpj_limpo = ''.join(filter(str.isdigit, cnpj_bruto))
+                
+                if cnpj_limpo:
+                    try:
+                        # Bate na BrasilAPI (rápida, oficial e gratuita)
+                        resp = requests.get(f"https://brasilapi.com.br/api/cnpj/v1/{cnpj_limpo}", timeout=5)
+                        if resp.status_code == 200:
+                            dados_rf = resp.json()
+                            emitente = {
+                                'cnpj': cnpj_bruto,
+                                'razao': dados_rf.get('razao_social', 'Não informado'),
+                                'fantasia': dados_rf.get('nome_fantasia') or dados_rf.get('razao_social', ''),
+                                'ie': str(row.get('InscricaoEstadualEmitente') or ''), # IE não vem na BrasilAPI básica
+                                'logradouro': dados_rf.get('logradouro', 'Rua não informada'),
+                                'numero': dados_rf.get('numero', 'S/N'),
+                                'bairro': dados_rf.get('bairro', 'Bairro não informado'),
+                                'cMun': str(dados_rf.get('codigo_municipio_ibge') or '4209102'),
+                                'xMun': dados_rf.get('municipio', 'Joinville'),
+                                'uf': dados_rf.get('uf', 'SC'),
+                                'cep': str(dados_rf.get('cep', '')).replace('.', '').replace('-', ''),
+                                'fone': str(dados_rf.get('ddd_telefone_1', '')),
+                                'crt': str(row.get('CrtEmitente') or '1')
+                            }
+                    except Exception as e:
+                        pass # Se der erro de internet ou timeout, ignora e usa o fallback abaixo
+                
+                # FALLBACK: Se não tinha CNPJ ou se a API falhou (sem internet), puxa da planilha mesmo
+                if not emitente:
+                    emitente = {
+                        'cnpj': cnpj_bruto,
+                        'razao': str(row.get('RazaoSocialEmitente') or 'Não informado'),
+                        'fantasia': str(row.get('NomeFantasiaEmitente') or row.get('RazaoSocialEmitente') or ''),
+                        'ie': str(row.get('InscricaoEstadualEmitente') or ''),
+                        'logradouro': str(row.get('LogradouroEmitente') or 'Rua não informada'),
+                        'numero': str(row.get('NumeroEmitente') or 'S/N'),
+                        'bairro': str(row.get('BairroEmitente') or 'Bairro não informado'),
+                        'cMun': str(row.get('CodigoMunicipioEmitente') or '4209102'),
+                        'xMun': str(row.get('MunicipioEmitente') or 'Joinville'),
+                        'uf': str(row.get('UfEmitente') or 'SC'),
+                        'cep': str(row.get('CepEmitente') or ''),
+                        'fone': str(row.get('TelefoneEmitente') or ''),
+                        'crt': str(row.get('CrtEmitente') or '1')
+                    }
+            # ----------------------------------------------------------------------
 
-        if chave not in notas:
-            notas[chave] = {
-                'serie': row.get('SerieDocumento'), 'numero': row.get('NumeroDocumento'),
-                'dataEmissao': row.get('DataEmissaoNfe'), 'destinatario': {'doc': doc_dest, 'nome': nome_dest},
-                'itens': []
-            }
-        
-        notas[chave]['itens'].append({
-            'codigo':row.get('Produto'), 'descricao':row.get('DescricaoProduto'), 'ncm':row.get('NcmProduto'), 'cfop':row.get('CfopProduto'),
-            'quantidade':to_float(row.get('QuantidadeUnidadeComercial')), 'valorUnitario':to_float(row.get('ValorUnitarioComercial')),
-            'valorTotal':to_float(row.get('ValorTotalProduto')), 'valorDesconto':to_float(row.get('ValorDesconto')),
-            'bcIcms':to_float(row.get('ValorIcmsBc')), 'vIcms':to_float(row.get('ValorIcms'))
-        })
+            if chave not in notas:
+                notas[chave] = {'serie':None,'numero':None,'dataEmissao':None,'cnpjEmitente':None,'itens':[]}
+            notas[chave].update({
+                'serie': row.get('SerieDocumento'),
+                'numero': row.get('NumeroDocumento'),
+                'dataEmissao': row.get('DataEmissaoNfe'),
+                'cnpjEmitente': emitente['cnpj'] # Garante o CNPJ validado
+            })
+            notas[chave]['itens'].append({
+                'codigo':row.get('Produto'),'descricao':row.get('DescricaoProduto'),'ncm':row.get('NcmProduto'),'cfop':row.get('CfopProduto'),
+                'quantidade':to_float(row.get('QuantidadeUnidadeComercial')),'valorUnitario':to_float(row.get('ValorUnitarioComercial')),
+                'valorTotal':to_float(row.get('ValorTotalProduto')),'valorFrete':to_float(row.get('ValorFrete')),'valorSeguro':to_float(row.get('ValorSeguro')),
+                'valorDesconto':to_float(row.get('ValorDesconto')),'valorOutras':to_float(row.get('ValorOutrasDespesas')),
+                'valorIcmsBc':to_float(row.get('ValorIcmsBc')),'valorIcms':to_float(row.get('ValorIcms')),
+                'icmsTag':row.get('TipoIcmsTag'),'icmsTributacao':row.get('IcmsTributacao')
+            })
     return notas, emitente
 
-def gerar_xml_universal(chave, nota, emit, modelo="65"):
-    data_str = nota['dataEmissao'].strftime('%Y-%m-%d') if isinstance(nota['dataEmissao'], datetime) else str(nota['dataEmissao'])[:10]
-    
-    dest_xml = ""
-    if nota['destinatario']['doc']:
-        doc_tag = "CNPJ" if len(nota['destinatario']['doc']) > 11 else "CPF"
-        dest_xml = f"<dest><{doc_tag}>{nota['destinatario']['doc']}</{doc_tag}><xNome>{nota['destinatario']['nome']}</xNome></dest>"
-    elif modelo == "55":
-        dest_xml = f"<dest><CPF>00000000000</CPF><xNome>CONSUMIDOR</xNome></dest>"
-        
-    xml = f'''<?xml version="1.0" encoding="utf-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe><infNFe Id="NFe{chave}" versao="4.00"><ide><cUF>42</cUF><mod>{modelo}</mod><serie>{nota['serie']}</serie><nNF>{nota['numero']}</nNF><dhEmi>{data_str}T10:00:00-03:00</dhEmi><tpNF>1</tpNF><cMunFG>{emit['cMun']}</cMunFG><tpAmb>1</tpAmb><finNFe>1</finNFe></ide><emit><CNPJ>{emit['cnpj']}</CNPJ><xNome>{emit['razao']}</xNome><enderEmit><xLgr>{emit.get('logradouro','Rua')}</xLgr><nro>{emit.get('numero','S/N')}</nro><cMun>{emit['cMun']}</cMun><xMun>{emit['xMun']}</xMun><UF>{emit['uf']}</UF></enderEmit><IE>{emit['ie']}</IE><CRT>{emit['crt']}</CRT></emit>{dest_xml}'''
-    
-    v_prod = v_desc = 0
-    for idx, i in enumerate(nota['itens'], 1):
-        v_prod += i['valorTotal']; v_desc += i['valorDesconto']
-        xml += f'''<det nItem="{idx}"><prod><cProd>{i['codigo']}</cProd><xProd>{i['descricao']}</xProd><NCM>{i['ncm']}</NCM><CFOP>{i['cfop']}</CFOP><uCom>UN</uCom><qCom>{i['quantidade']:.2f}</qCom><vUnCom>{i['valorUnitario']:.2f}</vUnCom><vProd>{i['valorTotal']:.2f}</vProd><vDesc>{i['valorDesconto']:.2f}</vDesc><indTot>1</indTot></prod><imposto><ICMS><ICMSSN102><orig>0</orig><CSOSN>102</CSOSN></ICMSSN102></ICMS></imposto></det>'''
-    
-    xml += f'''<total><ICMSTot><vProd>{v_prod:.2f}</vProd><vDesc>{v_desc:.2f}</vDesc><vNF>{(v_prod-v_desc):.2f}</vNF></ICMSTot></total><transp><modFrete>9</modFrete></transp></infNFe></NFe></nfeProc>'''
-    return xml
+def gerar_xml(chave, nota, emit):
+    data = nota['dataEmissao']
+    data_str = data.strftime('%Y-%m-%d') if isinstance(data, datetime) else str(data)[:10]
+    cUF = emit['cMun'][:2] if emit['cMun'] else '42'
+    xml_str = f'''<?xml version="1.0" encoding="utf-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe Id="NFe{chave}" versao="4.00"><ide><cUF>{cUF}</cUF><cNF>{str(nota['numero']).zfill(8)}</cNF><natOp>VENDA DE MERCADORIAS</natOp><mod>65</mod><serie>{nota['serie']}</serie><nNF>{nota['numero']}</nNF><dhEmi>{data_str}T20:10:12-03:00</dhEmi><tpNF>1</tpNF><idDest>1</idDest><cMunFG>{emit['cMun']}</cMunFG><tpImp>4</tpImp><tpEmis>1</tpEmis><cDV>6</cDV><tpAmb>1</tpAmb><finNFe>1</finNFe><indFinal>1</indFinal><indPres>1</indPres><procEmi>0</procEmi><verProc>1.00</verProc></ide><emit><CNPJ>{emit['cnpj'].replace(".","").replace("/","").replace("-","")}</CNPJ><xNome>{emit['razao']}</xNome><xFant>{emit['fantasia']}</xFant><enderEmit><xLgr>{emit['logradouro']}</xLgr><nro>{emit['numero']}</nro><xBairro>{emit['bairro']}</xBairro><cMun>{emit['cMun']}</cMun><xMun>{emit['xMun']}</xMun><UF>{emit['uf']}</UF><CEP>{emit['cep']}</CEP><cPais>1058</cPais><xPais>BRASIL</xPais><fone>{emit['fone']}</fone></enderEmit><IE>{emit['ie']}</IE><CRT>{emit['crt']}</CRT></emit>'''
+    t_prod=t_frete=t_seg=t_desc=t_outro=0
+    for idx,item in enumerate(nota['itens'],1):
+        t_prod+=item['valorTotal']; t_frete+=item.get('valorFrete',0); t_seg+=item.get('valorSeguro',0); t_desc+=item.get('valorDesconto',0); t_outro+=item.get('valorOutras',0)
+        icms_tag=item.get('icmsTag','ICMSSN500')
+        icms_xml = f'<ICMS><{icms_tag}><orig>0</orig><CSOSN>{"102" if icms_tag=="ICMSSN102" else "500"}</CSOSN></{icms_tag}></ICMS>'
+        prod_xml=f'''<prod><cProd>{item['codigo']}</cProd><cEAN>SEM GTIN</cEAN><xProd>{item['descricao']}</xProd><NCM>{item['ncm']}</NCM><CFOP>{item['cfop']}</CFOP><uCom>UN</uCom><qCom>{item['quantidade']:.2f}</qCom><vUnCom>{item['valorUnitario']:.2f}</vUnCom><vProd>{item['valorTotal']:.2f}</vProd><cEANTrib>SEM GTIN</cEANTrib><uTrib>UN</uTrib><qTrib>{item['quantidade']:.2f}</qTrib><vUnTrib>{item['valorUnitario']:.2f}</vUnTrib>'''
+        if item.get('valorFrete',0)>0: prod_xml+=f'''<vFrete>{item['valorFrete']:.2f}</vFrete>'''
+        if item.get('valorSeguro',0)>0: prod_xml+=f'''<vSeg>{item['valorSeguro']:.2f}</vSeg>'''
+        if item.get('valorDesconto',0)>0: prod_xml+=f'''<vDesc>{item['valorDesconto']:.2f}</vDesc>'''
+        if item.get('valorOutras',0)>0: prod_xml+=f'''<vOutro>{item['valorOutras']:.2f}</vOutro>'''
+        prod_xml+='''<indTot>1</indTot></prod>'''
+        xml_str+=f'''<det nItem="{idx}">{prod_xml}<imposto>{icms_xml}<PIS><PISNT><CST>04</CST></PISNT></PIS><COFINS><COFINSNT><CST>04</CST></COFINSNT></COFINS></imposto></det>'''
+    vNF=t_prod+t_frete+t_seg+t_outro-t_desc
+    xml_str+=f'''<total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vProd>{t_prod:.2f}</vProd><vFrete>{t_frete:.2f}</vFrete><vSeg>{t_seg:.2f}</vSeg><vDesc>{t_desc:.2f}</vDesc><vOutro>{t_outro:.2f}</vOutro><vNF>{vNF:.2f}</vNF></ICMSTot></total><transp><modFrete>9</modFrete></transp><pag><detPag><tPag>04</tPag><vPag>{vNF:.2f}</vPag></detPag></pag></infNFe></NFe></nfeProc>'''
+    return xml_str
 
-# --- RENDERIZADORES DE HTML ---
-
-def gerar_html_danfe_nfce(chave, nota, emit):
-    """Gera o HTML do Cupom Fiscal (Modelo 65)"""
+def gerar_html_danfe(chave, nota, emit):
     t_prod = sum(it['valorTotal'] for it in nota['itens'])
     t_desc = sum(it.get('valorDesconto', 0) for it in nota['itens'])
     v_liq = t_prod - t_desc
@@ -114,11 +145,11 @@ def gerar_html_danfe_nfce(chave, nota, emit):
         </tr>
         '''
         
-    return f'''
+    html = f'''
     <div id="danfe" style="max-width: 320px; margin: 0 auto; padding: 20px; background: #FFFEFA; color: #000; font-family: 'Courier New', Courier, monospace; font-size: 11px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); line-height: 1.3;">
         <div style="text-align: center; font-weight: bold; font-size: 14px; margin-bottom: 5px;">{emit['razao']}</div>
         <div style="text-align: center;">CNPJ: {emit['cnpj']}</div>
-        <div style="text-align: center;">{emit.get('logradouro','Rua')}, {emit.get('numero','S/N')} - {emit['xMun']}/{emit['uf']}</div>
+        <div style="text-align: center;">{emit['logradouro']}, {emit['numero']} - {emit['xMun']}/{emit['uf']}</div>
         <hr style="border: none; border-top: 1px dashed #000; margin: 10px 0;">
         <div style="text-align: center; font-weight: bold; font-size: 13px;">DANFE NFC-e</div>
         <div style="text-align: center; font-size: 10px;">Documento Auxiliar da Nota Fiscal de Consumidor Eletrônica</div>
@@ -138,68 +169,35 @@ def gerar_html_danfe_nfce(chave, nota, emit):
         <div style="display: flex; justify-content: space-between;"><span>DESCONTOS R$</span><span>{f"{t_desc:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")}</span></div>
         <div style="display: flex; justify-content: space-between; font-weight: bold; font-size: 13px; margin-top: 5px;"><span>VALOR A PAGAR R$</span><span>{f"{v_liq:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")}</span></div>
         <hr style="border: none; border-top: 1px dashed #000; margin: 10px 0;">
-        <div style="text-align: center; font-size: 10px;">Número: <strong>{nota['numero']}</strong> &nbsp;&nbsp; Série: <strong>{nota['serie']}</strong></div>
+        <div style="text-align: center; font-size: 10px;">
+            Número: <strong>{nota['numero']}</strong> &nbsp;&nbsp; Série: <strong>{nota['serie']}</strong><br>
+            Emissão: {nota['dataEmissao']}
+        </div>
         <hr style="border: none; border-top: 1px dashed #000; margin: 10px 0;">
-        <div style="text-align: center; font-weight: bold; font-size: 10px; word-wrap: break-word; letter-spacing: 1px;">{chave}</div>
+        <div style="text-align: center; font-size: 10px;">Consulte pela Chave de Acesso em<br>http://www.sefaz.sc.gov.br/nfce/consulta</div>
+        <div style="text-align: center; font-weight: bold; font-size: 10px; word-wrap: break-word; margin-top: 5px; letter-spacing: 1px;">
+            {chave}
+        </div>
         <div style="text-align: center; margin-top: 25px;" class="no-print">
-            <button onclick="window.print()" style="background-color: #3b82f6; color: white; border: none; padding: 10px 20px; border-radius: 6px; font-weight: bold; cursor: pointer; width: 100%;">🖨️ Imprimir / Salvar PDF</button>
+            <button onclick="window.print()" style="background-color: #3b82f6; color: white; border: none; padding: 10px 20px; border-radius: 6px; font-weight: bold; font-family: sans-serif; cursor: pointer; width: 100%; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">
+                🖨️ Imprimir / Salvar PDF
+            </button>
+            <p style="font-family: sans-serif; font-size: 9px; color: #666; margin-top: 8px;">Dica: No menu de impressão, escolha "Salvar como PDF".</p>
         </div>
     </div>
-    <style>@media print {{ body * {{ visibility: hidden; }} #danfe, #danfe * {{ visibility: visible; }} #danfe {{ position: absolute; left: 0; top: 0; width: 300px; box-shadow: none; padding: 0; margin: 0; }} .no-print {{ display: none !important; }} }}</style>
+    <style>
+        @media print {{
+            body * {{ visibility: hidden; }}
+            #danfe, #danfe * {{ visibility: visible; }}
+            #danfe {{ position: absolute; left: 0; top: 0; width: 300px; box-shadow: none; padding: 0; margin: 0; }}
+            .no-print {{ display: none !important; }}
+        }}
+    </style>
     '''
-
-def gerar_html_danfe_nfe(chave, nota, emit):
-    """Gera o HTML da NF-e (Modelo 55 - A4)"""
-    v_bruto = sum(i['valorTotal'] for i in nota['itens'])
-    v_desc = sum(i['valorDesconto'] for i in nota['itens'])
-    v_liq = v_bruto - v_desc
-    
-    itens_html = "".join([f"<tr><td style='border:1px solid #000; padding:3px;'>{i['codigo']}</td><td style='border:1px solid #000; padding:3px;'>{i['descricao']}</td><td style='border:1px solid #000; padding:3px; text-align:center;'>{i['cfop']}</td><td style='border:1px solid #000; padding:3px; text-align:right;'>{i['quantidade']:.2f}</td><td style='border:1px solid #000; padding:3px; text-align:right;'>{format_moeda_br(i['valorTotal'])}</td></tr>" for i in nota['itens']])
-    
-    return f'''
-    <div id="danfe" style="background:#fff; color:#000; font-family:Arial, sans-serif; padding:20px; width:800px; margin:auto; font-size:11px; border: 1px solid #ccc; box-shadow: 0 4px 15px rgba(0,0,0,0.2);">
-        <div style="border:1px solid #000; padding:10px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center;">
-            <div style="width: 40%;"><strong>{emit['razao']}</strong><br>{emit.get('logradouro','Rua')}, {emit.get('numero','S/N')}<br>{emit['xMun']} - {emit['uf']}<br>CNPJ: {emit['cnpj']}</div>
-            <div style="width: 20%; text-align:center; border-left:1px solid #000; border-right:1px solid #000; padding:10px;"><strong>DANFE</strong><br>Documento Auxiliar da<br>Nota Fiscal Eletrônica<br><br><strong>Nº {nota['numero']}</strong><br>SÉRIE {nota['serie']}</div>
-            <div style="width: 40%; padding-left:10px;"><strong>CHAVE DE ACESSO</strong><br><span style="font-size:12px; letter-spacing:1px;">{chave}</span><br><br>Consulta de autenticidade no portal nacional da NF-e</div>
-        </div>
-        
-        <div style="font-weight:bold; margin-bottom:2px;">DESTINATÁRIO / REMETENTE</div>
-        <div style="border:1px solid #000; display:flex; margin-bottom:10px;">
-            <div style="flex:2; border-right:1px solid #000; padding:5px;">NOME / RAZÃO SOCIAL<br><strong>{nota['destinatario']['nome']}</strong></div>
-            <div style="flex:1; padding:5px;">CNPJ / CPF<br><strong>{nota['destinatario']['doc']}</strong></div>
-        </div>
-        
-        <div style="font-weight:bold; margin-bottom:2px;">CÁLCULO DO IMPOSTO</div>
-        <div style="border:1px solid #000; display:flex; margin-bottom:10px; text-align:right;">
-            <div style="flex:1; border-right:1px solid #000; padding:5px; text-align:left;">BASE DE CÁLCULO DO ICMS<br><strong>0,00</strong></div>
-            <div style="flex:1; border-right:1px solid #000; padding:5px; text-align:left;">VALOR DO ICMS<br><strong>0,00</strong></div>
-            <div style="flex:1; border-right:1px solid #000; padding:5px; text-align:left;">DESCONTOS<br><strong>{format_moeda_br(v_desc)}</strong></div>
-            <div style="flex:1; padding:5px; text-align:left;">VALOR TOTAL DA NOTA<br><strong>{format_moeda_br(v_liq)}</strong></div>
-        </div>
-        
-        <div style="font-weight:bold; margin-bottom:2px;">DADOS DOS PRODUTOS / SERVIÇOS</div>
-        <table style="width:100%; border:1px solid #000; border-collapse:collapse; font-size:10px;">
-            <tr style="background:#eee;">
-                <th style="border:1px solid #000; padding:5px;">CÓDIGO</th>
-                <th style="border:1px solid #000; padding:5px;">DESCRIÇÃO DO PRODUTO</th>
-                <th style="border:1px solid #000; padding:5px;">CFOP</th>
-                <th style="border:1px solid #000; padding:5px;">QTD</th>
-                <th style="border:1px solid #000; padding:5px;">VLR TOTAL</th>
-            </tr>
-            {itens_html}
-        </table>
-        
-        <div style="text-align:center; margin-top:20px;" class="no-print">
-            <button onclick="window.print()" style="background-color: #3b82f6; color: white; border: none; padding:10px 20px; border-radius: 6px; font-weight: bold; cursor:pointer;">🖨️ Imprimir A4 / Salvar PDF</button>
-        </div>
-    </div>
-    <style>@media print {{ body * {{ visibility: hidden; }} #danfe, #danfe * {{ visibility: visible; }} #danfe {{ position: absolute; left: 0; top: 0; width: 100%; border:none; box-shadow:none; margin:0; padding:0; }} .no-print {{ display: none !important; }} }}</style>
-    '''
-
+    return html
 
 # ==========================================
-# 2. INTERFACE WEB
+# 2. INTERFACE WEB (LAYOUT POLIDO)
 # ==========================================
 
 st.set_page_config(page_title="Central XML Fiscal", page_icon="📄", layout="wide")
@@ -242,19 +240,18 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# --- SIDEBAR: AÇÕES ---
 with st.sidebar:
-    st.title("⚙️ Configurações")
-    modelo_selecionado = st.selectbox("Modelo de Emissão:", ["Modelo 65 (NFC-e Cupom)", "Modelo 55 (NF-e A4)"])
-    st.divider()
-    st.markdown("📥 **Importação**")
-    up = st.file_uploader("Selecione a Planilha SAT", type="xlsx", label_visibility="collapsed")
+    st.title("⚙️ Ações")
+    up = st.file_uploader("1. Importar Planilha SAT", type="xlsx")
     st.markdown("<br>", unsafe_allow_html=True)
     container_download = st.empty()
 
+# --- PAINEL PRINCIPAL ---
 if not up:
     st.info("👋 Olá! Por favor, importe uma planilha na barra lateral para começar a análise.")
 else:
-    with st.spinner("Analisando dados e estruturando XMLs..."):
+    with st.spinner("Estruturando base e buscando dados na Receita..."):
         notas, emitente = extrair_dados_planilha(up.getvalue())
         
         lista_completa = []
@@ -306,6 +303,7 @@ else:
             resumo_cfop = df_full.groupby('CFOP').agg({'VALOR BRUTO': 'sum', 'DESCONTOS': 'sum', 'VALOR LÍQUIDO': 'sum', 'BC ICMS': 'sum', 'ICMS': 'sum'}).reset_index()
 
             col_a, col_b = st.columns([1.3, 1], gap="large")
+            
             with col_a:
                 st.markdown("<h4 style='margin-bottom: 1rem;'>Resumo por CFOP</h4>", unsafe_allow_html=True)
                 df_view = resumo_cfop.copy()
@@ -317,7 +315,13 @@ else:
             with col_b:
                 st.markdown("<h4 style='margin-bottom: 1rem; text-align: center;'>Representatividade CFOP</h4>", unsafe_allow_html=True)
                 fig = px.pie(resumo_cfop, names='CFOP', values='VALOR LÍQUIDO', hole=0.4, color_discrete_sequence=px.colors.qualitative.Pastel)
-                fig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font_color='white', margin=dict(t=10, b=10, l=10, r=10), height=280)
+                fig.update_layout(
+                    paper_bgcolor='rgba(0,0,0,0)', 
+                    plot_bgcolor='rgba(0,0,0,0)', 
+                    font_color='white', 
+                    margin=dict(t=10, b=10, l=10, r=10),
+                    height=280
+                )
                 st.plotly_chart(fig, use_container_width=True)
 
             st.divider()
@@ -338,8 +342,8 @@ else:
             st.dataframe(df_full_view, use_container_width=True, hide_index=True)
 
         with tab3:
-            st.markdown(f"### Visualizador de Documento ({modelo_selecionado})")
-            st.markdown("💡 **Dica de agilidade:** Clique na caixa abaixo e **digite o número da nota** para localizá-ela instantaneamente.")
+            st.subheader("Visualizador de Cupom Fiscal (DANFE NFC-e)")
+            st.markdown("💡 **Dica de agilidade:** Clique na caixa abaixo e **digite o número da nota** para localizá-ela instantaneamente, ou clique na setinha para rolar a lista.")
             
             opcoes_notas = {
                 f"{str(nt['numero']).zfill(6)} | Valor: R$ {sum(i['valorTotal'] for i in nt['itens']) - sum(i.get('valorDesconto',0) for i in nt['itens']):.2f}": ch 
@@ -354,15 +358,10 @@ else:
                 chave_sel = opcoes_notas[nota_selecionada]
                 nota_dados = notas[chave_sel]
                 
-                # --- CHAVEAMENTO DOS MOTORES DE HTML ---
-                if "55" in modelo_selecionado:
-                    html_render = gerar_html_danfe_nfe(chave_sel, nota_dados, emitente)
-                else:
-                    html_render = gerar_html_danfe_nfce(chave_sel, nota_dados, emitente)
-                
-                components.html(html_render, height=800, scrolling=True)
+                html_danfe = gerar_html_danfe(chave_sel, nota_dados, emitente)
+                components.html(html_danfe, height=800, scrolling=True)
 
-        # --- EXPORTAÇÃO (RESPEITANDO O MODELO SELECIONADO 55/65) ---
+        # --- EXPORTAÇÃO EXCEL ---
         excel_buf = io.BytesIO()
         with pd.ExcelWriter(excel_buf, engine='openpyxl') as writer:
             resumo_cfop.to_excel(writer, sheet_name='Resumo', index=False)
@@ -390,12 +389,9 @@ else:
                 ws.auto_filter.ref = f"A2:{get_column_letter(ws.max_column)}{ws.max_row}"
 
         zip_buf = io.BytesIO()
-        mod_codigo = "55" if "55" in modelo_selecionado else "65"
-        
         with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as z:
-            for ch, nt in notas.items(): 
-                z.writestr(f"xmls/NFe_{nt['numero']}.xml", gerar_xml_universal(ch, nt, emitente, modelo=mod_codigo))
+            for ch, nt in notas.items(): z.writestr(f"xmls/NFe_{nt['numero']}.xml", gerar_xml(ch, nt, emitente))
             z.writestr("Relatorio_Fiscal.xlsx", excel_buf.getvalue())
         
         with container_download:
-            st.download_button("⬇️ BAIXAR PACOTE XML + EXCEL", zip_buf.getvalue(), f"Pacote_{mod_codigo}_{datetime.now():%d%m%Y}.zip", type="primary", use_container_width=True)
+            st.download_button("⬇️ BAIXAR PACOTE XML + EXCEL", zip_buf.getvalue(), f"Fiscal_{datetime.now():%d%m%Y}.zip", type="primary", use_container_width=True)
