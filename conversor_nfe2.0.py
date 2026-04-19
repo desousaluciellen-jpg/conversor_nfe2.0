@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import openpyxl
 from openpyxl.styles import PatternFill, Font, Alignment
 from openpyxl.utils import get_column_letter
@@ -82,87 +83,117 @@ def gerar_xml(chave, nota, emit):
         icms_xml = f'<ICMS><{icms_tag}><orig>0</orig><CSOSN>{"102" if icms_tag=="ICMSSN102" else "500"}</CSOSN></{icms_tag}></ICMS>'
         prod_xml=f'''<prod><cProd>{item['codigo']}</cProd><cEAN>SEM GTIN</cEAN><xProd>{item['descricao']}</xProd><NCM>{item['ncm']}</NCM><CFOP>{item['cfop']}</CFOP><uCom>UN</uCom><qCom>{item['quantidade']:.2f}</qCom><vUnCom>{item['valorUnitario']:.2f}</vUnCom><vProd>{item['valorTotal']:.2f}</vProd><cEANTrib>SEM GTIN</cEANTrib><uTrib>UN</uTrib><qTrib>{item['quantidade']:.2f}</qTrib><vUnTrib>{item['valorUnitario']:.2f}</vUnTrib>'''
         if item.get('valorFrete',0)>0: prod_xml+=f'''<vFrete>{item['valorFrete']:.2f}</vFrete>'''
+        if item.get('valorSeguro',0)>0: prod_xml+=f'''<vSeg>{item['valorSeguro']:.2f}</vSeg>'''
         if item.get('valorDesconto',0)>0: prod_xml+=f'''<vDesc>{item['valorDesconto']:.2f}</vDesc>'''
+        if item.get('valorOutras',0)>0: prod_xml+=f'''<vOutro>{item['valorOutras']:.2f}</vOutro>'''
         prod_xml+='''<indTot>1</indTot></prod>'''
         xml_str+=f'''<det nItem="{idx}">{prod_xml}<imposto>{icms_xml}<PIS><PISNT><CST>04</CST></PISNT></PIS><COFINS><COFINSNT><CST>04</CST></COFINSNT></COFINS></imposto></det>'''
     vNF=t_prod+t_frete+t_seg+t_outro-t_desc
     xml_str+=f'''<total><ICMSTot><vBC>0.00</vBC><vICMS>0.00</vICMS><vProd>{t_prod:.2f}</vProd><vFrete>{t_frete:.2f}</vFrete><vSeg>{t_seg:.2f}</vSeg><vDesc>{t_desc:.2f}</vDesc><vOutro>{t_outro:.2f}</vOutro><vNF>{vNF:.2f}</vNF></ICMSTot></total><transp><modFrete>9</modFrete></transp><pag><detPag><tPag>04</tPag><vPag>{vNF:.2f}</vPag></detPag></pag></infNFe></NFe></nfeProc>'''
     return xml_str
 
+# NOVO: Gerador de HTML visual do Cupom Fiscal (DANFE NFC-e)
+def gerar_html_danfe(chave, nota, emit):
+    t_prod = sum(it['valorTotal'] for it in nota['itens'])
+    t_desc = sum(it.get('valorDesconto', 0) for it in nota['itens'])
+    v_liq = t_prod - t_desc
+    
+    linhas_itens = ""
+    for it in nota['itens']:
+        v_un = f"{it['valorUnitario']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        v_tot = f"{it['valorTotal']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        qtd = f"{it['quantidade']:,.3f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        linhas_itens += f'''
+        <tr>
+            <td style="padding: 4px 0; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{it['codigo']} - {it['descricao']}</td>
+            <td style="text-align: right; padding: 4px 0;">{qtd}</td>
+            <td style="text-align: right; padding: 4px 0;">{v_un}</td>
+            <td style="text-align: right; padding: 4px 0;">{v_tot}</td>
+        </tr>
+        '''
+        
+    html = f'''
+    <div id="danfe" style="max-width: 320px; margin: 0 auto; padding: 20px; background: #FFFEFA; color: #000; font-family: 'Courier New', Courier, monospace; font-size: 11px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); line-height: 1.3;">
+        <div style="text-align: center; font-weight: bold; font-size: 14px; margin-bottom: 5px;">{emit['razao']}</div>
+        <div style="text-align: center;">CNPJ: {emit['cnpj']}</div>
+        <div style="text-align: center;">{emit['logradouro']}, {emit['numero']} - {emit['xMun']}/{emit['uf']}</div>
+        <hr style="border: none; border-top: 1px dashed #000; margin: 10px 0;">
+        <div style="text-align: center; font-weight: bold; font-size: 13px;">DANFE NFC-e</div>
+        <div style="text-align: center; font-size: 10px;">Documento Auxiliar da Nota Fiscal de Consumidor Eletrônica</div>
+        <hr style="border: none; border-top: 1px dashed #000; margin: 10px 0;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 10px;">
+            <tr style="border-bottom: 1px dashed #000;">
+                <th style="text-align:left; padding-bottom: 4px;">Descrição</th>
+                <th style="text-align:right; padding-bottom: 4px;">Qtd</th>
+                <th style="text-align:right; padding-bottom: 4px;">Vl. Un</th>
+                <th style="text-align:right; padding-bottom: 4px;">Vl. Tot</th>
+            </tr>
+            {linhas_itens}
+        </table>
+        <hr style="border: none; border-top: 1px dashed #000; margin: 10px 0;">
+        <div style="display: flex; justify-content: space-between;"><span>QTD TOTAL DE ITENS</span><span>{len(nota['itens'])}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>VALOR TOTAL R$</span><span>{f"{t_prod:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")}</span></div>
+        <div style="display: flex; justify-content: space-between;"><span>DESCONTOS R$</span><span>{f"{t_desc:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")}</span></div>
+        <div style="display: flex; justify-content: space-between; font-weight: bold; font-size: 13px; margin-top: 5px;"><span>VALOR A PAGAR R$</span><span>{f"{v_liq:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")}</span></div>
+        <hr style="border: none; border-top: 1px dashed #000; margin: 10px 0;">
+        <div style="text-align: center; font-size: 10px;">
+            Número: <strong>{nota['numero']}</strong> &nbsp;&nbsp; Série: <strong>{nota['serie']}</strong><br>
+            Emissão: {nota['dataEmissao']}
+        </div>
+        <hr style="border: none; border-top: 1px dashed #000; margin: 10px 0;">
+        <div style="text-align: center; font-size: 10px;">Consulte pela Chave de Acesso em<br>http://www.sefaz.sc.gov.br/nfce/consulta</div>
+        <div style="text-align: center; font-weight: bold; font-size: 10px; word-wrap: break-word; margin-top: 5px; letter-spacing: 1px;">
+            {chave}
+        </div>
+        
+        <div style="text-align: center; margin-top: 25px;" class="no-print">
+            <button onclick="window.print()" style="background-color: #3b82f6; color: white; border: none; padding: 10px 20px; border-radius: 6px; font-weight: bold; font-family: sans-serif; cursor: pointer; width: 100%; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">
+                🖨️ Imprimir / Salvar PDF
+            </button>
+            <p style="font-family: sans-serif; font-size: 9px; color: #666; margin-top: 8px;">Dica: No menu de impressão, escolha "Salvar como PDF".</p>
+        </div>
+    </div>
+    <style>
+        /* CSS que esconde tudo na tela exceto o cupom na hora da impressão */
+        @media print {{
+            body * {{ visibility: hidden; }}
+            #danfe, #danfe * {{ visibility: visible; }}
+            #danfe {{ position: absolute; left: 0; top: 0; width: 300px; box-shadow: none; padding: 0; margin: 0; }}
+            .no-print {{ display: none !important; }}
+        }}
+    </style>
+    '''
+    return html
 
 # ==========================================
-# 2. INTERFACE WEB (LAYOUT SAAS PROFISSIONAL)
+# 2. INTERFACE WEB (LAYOUT TURBINADO)
 # ==========================================
 
 st.set_page_config(page_title="Central XML Fiscal", page_icon="📄", layout="wide")
 
-# CSS Customizado Minimalista
 st.markdown("""
 <style>
-    /* Oculta os menus e headers padrão do Streamlit para tela limpa */
-    #MainMenu {visibility: hidden;}
-    header {visibility: hidden;}
-    
-    [data-testid="stSidebar"] { background-color: #0E1117; border-right: 1px solid #262730; }
-    
-    /* Layout Header Minimalista */
-    .header-container { display: flex; align-items: center; gap: 15px; margin-bottom: 5px; }
-    .header-title { font-size: 2.2rem; font-weight: 700; color: #FAFAFA; margin: 0; letter-spacing: -0.5px;}
-    .header-subtitle { color: #888; font-size: 1rem; margin-top: 0px; margin-bottom: 30px; border-bottom: 1px solid #262730; padding-bottom: 20px;}
-    
-    /* Indicadores KPI Elegantes (Sem Caixas) */
-    .kpi-row { display: flex; gap: 40px; margin-bottom: 35px; }
-    .kpi-item { display: flex; flex-direction: column; border-left: 3px solid #3b82f6; padding-left: 15px; }
-    .kpi-label { font-size: 0.85rem; color: #888; text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; margin-bottom: 5px;}
-    .kpi-value { font-size: 1.8rem; font-weight: 700; color: #FAFAFA; }
-    
-    /* Menu Lateral Customizado */
-    .menu-label { font-size: 0.9rem; color: #888; text-transform: uppercase; font-weight: bold; margin-bottom: 10px; margin-top: 20px; letter-spacing: 1px;}
-    
-    hr { border-color: #262730; }
+    [data-testid="stSidebar"] { background-color: #111; border-right: 1px solid #333; }
+    .hero { background: linear-gradient(135deg, #1e3a8a, #3b82f6); padding: 1.5rem; border-radius: 12px; display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
+    .metric-card { background-color: #262730; padding: 1.2rem; border-radius: 10px; border: 1px solid #333; text-align: center; }
+    .metric-title { font-size: 0.85rem; color: #888; text-transform: uppercase; font-weight: 600; margin-bottom: 0.5rem; }
+    .metric-value { font-size: 1.6rem; font-weight: 700; color: #60a5fa; }
+    hr { border-color: #333; }
 </style>
 """, unsafe_allow_html=True)
 
-# Tenta carregar o ícone localmente e converte para imagem HTML
-try:
-    with open("xml_icon.png", "rb") as f:
-        icon_b64 = base64.b64encode(f.read()).decode()
-        icon_html = f'<img src="data:image/png;base64,{icon_b64}" width="40" style="border-radius: 4px;">'
-except:
-    icon_html = '<span style="font-size: 35px;">📄</span>'
-
-
-# --- NAVEGAÇÃO E AÇÕES (SIDEBAR) ---
+# --- SIDEBAR: AÇÕES ---
 with st.sidebar:
-    st.markdown('<div class="menu-label">Navegação do Sistema</div>', unsafe_allow_html=True)
-    
-    # Substitui as abas por um rádio menu profissional
-    menu_selecionado = st.radio(
-        "Menu",
-        options=["📊 Dashboard Analítico", "📋 Base de Dados Completa"],
-        label_visibility="collapsed"
-    )
-    
-    st.markdown("<hr>", unsafe_allow_html=True)
-    st.markdown('<div class="menu-label">Entrada de Dados</div>', unsafe_allow_html=True)
-    up = st.file_uploader("Importar Planilha SAT", type="xlsx", label_visibility="collapsed")
-    
-    st.markdown("<hr>", unsafe_allow_html=True)
-    st.markdown('<div class="menu-label">Exportação</div>', unsafe_allow_html=True)
+    st.title("⚙️ Ações")
+    up = st.file_uploader("1. Importar Planilha SAT", type="xlsx")
+    st.divider()
     container_download = st.empty()
-
 
 # --- PAINEL PRINCIPAL ---
 if not up:
-    st.markdown(f'''
-        <div class="header-container">
-            {icon_html}
-            <h1 class="header-title">Central XML Fiscal</h1>
-        </div>
-        <p style="color: #888;">Aguardando o envio da planilha no menu lateral para iniciar a análise.</p>
-    ''', unsafe_allow_html=True)
+    st.info("👋 Olá! Por favor, importe uma planilha na barra lateral para começar a análise.")
 else:
-    with st.spinner("Estruturando base de dados..."):
+    with st.spinner("Analisando dados..."):
         notas, emitente = extrair_dados_planilha(up.getvalue())
         
         lista_completa = []
@@ -180,35 +211,41 @@ else:
         total_desc = df_full['DESCONTOS'].sum()
         total_liq = df_full['VALOR LÍQUIDO'].sum()
         
-        # CABEÇALHO LIMPO E PROFISSIONAL COM ÍCONE
+        try:
+            with open("xml_icon.png","rb") as f: 
+                icon_html = f'<img src="data:image/png;base64,{base64.b64encode(f.read()).decode()}" width="55" style="border-radius:8px;">'
+        except: 
+            icon_html = '<span style="font-size:45px">📄</span>'
+            
         st.markdown(f'''
-            <div class="header-container">
+            <div class="hero">
                 {icon_html}
-                <h1 class="header-title">Central XML Fiscal</h1>
-            </div>
-            <div class="header-subtitle">
-                <strong>Emitente:</strong> {emitente["razao"]} &nbsp;|&nbsp; <strong>CNPJ:</strong> {emitente["cnpj"]}
-            </div>
-        ''', unsafe_allow_html=True)
-
-        # KPIs NOVO ESTILO (Sem caixas)
-        st.markdown(f'''
-            <div class="kpi-row">
-                <div class="kpi-item"><span class="kpi-label">Notas</span><span class="kpi-value">{len(notas)}</span></div>
-                <div class="kpi-item"><span class="kpi-label">Valor Bruto</span><span class="kpi-value">{format_moeda_br(total_bruto)}</span></div>
-                <div class="kpi-item"><span class="kpi-label" style="color: #f87171;">Descontos</span><span class="kpi-value">{format_moeda_br(total_desc)}</span></div>
-                <div class="kpi-item"><span class="kpi-label" style="color: #4ade80;">Valor Líquido</span><span class="kpi-value" style="color: #4ade80;">{format_moeda_br(total_liq)}</span></div>
+                <div>
+                    <h1 style="margin:0">Central XML Fiscal</h1>
+                    <p style="margin:0;opacity:.8">Emitente: {emitente["razao"]} | CNPJ: {emitente["cnpj"]}</p>
+                </div>
             </div>
         ''', unsafe_allow_html=True)
 
-        # LÓGICA DE NAVEGAÇÃO (Substituindo as Abas)
-        if menu_selecionado == "📊 Dashboard Analítico":
-            resumo_cfop = df_full.groupby('CFOP').agg({
-                'VALOR BRUTO': 'sum', 'DESCONTOS': 'sum', 'VALOR LÍQUIDO': 'sum', 'BC ICMS': 'sum', 'ICMS': 'sum'
-            }).reset_index()
+        c1, c2, c3, c4 = st.columns(4)
+        cards = [
+            ("Quantidade de Notas", len(notas)),
+            ("Valor Bruto", format_moeda_br(total_bruto)),
+            ("Valor Desconto", format_moeda_br(total_desc)),
+            ("Valor Líquido", format_moeda_br(total_liq))
+        ]
+        for col, (title, val) in zip([c1, c2, c3, c4], cards):
+            col.markdown(f'<div class="metric-card"><div class="metric-title">{title}</div><div class="metric-value">{val}</div></div>', unsafe_allow_html=True)
+
+        st.divider()
+
+        # ADICIONADA A TERCEIRA ABA: Visualizador DANFE
+        tab1, tab2, tab3 = st.tabs(["📊 Dashboard Fiscal", "📋 Base Completa Extraída", "🖨️ Visualizador de Notas"])
+
+        with tab1:
+            resumo_cfop = df_full.groupby('CFOP').agg({'VALOR BRUTO': 'sum', 'DESCONTOS': 'sum', 'VALOR LÍQUIDO': 'sum', 'BC ICMS': 'sum', 'ICMS': 'sum'}).reset_index()
 
             col_a, col_b = st.columns([1.5, 1], gap="large")
-            
             with col_a:
                 st.subheader("Resumo por CFOP")
                 df_view = resumo_cfop.copy()
@@ -218,34 +255,54 @@ else:
                 st.dataframe(df_view, use_container_width=True, hide_index=True)
             
             with col_b:
-                st.subheader("Representatividade")
-                fig = px.pie(resumo_cfop, names='CFOP', values='VALOR LÍQUIDO', hole=0.5, color_discrete_sequence=px.colors.qualitative.Prism)
+                st.subheader("Representatividade CFOP")
+                fig = px.pie(resumo_cfop, names='CFOP', values='VALOR LÍQUIDO', hole=0.4, color_discrete_sequence=px.colors.qualitative.Pastel)
                 fig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font_color='white', margin=dict(t=0, b=0, l=0, r=0))
                 st.plotly_chart(fig, use_container_width=True)
 
             st.divider()
-            st.subheader("🔎 Auditoria por CFOP")
-            cfop_selecionado = st.selectbox("Selecione um CFOP para analisar a base de notas correspondentes:", 
-                                            ["Selecione..."] + list(resumo_cfop['CFOP'].unique()))
+            st.subheader("🔎 Detalhamento por CFOP")
+            cfop_selecionado = st.selectbox("Selecione um CFOP para ver as notas detalhadas:", ["SÓ UM MOMENTO..."] + list(resumo_cfop['CFOP'].unique()))
 
-            if cfop_selecionado != "Selecione...":
+            if cfop_selecionado != "SÓ UM MOMENTO...":
                 detalhe = df_full[df_full['CFOP'] == cfop_selecionado].copy()
                 for c in cols_fin:
                     detalhe[c] = detalhe[c].apply(lambda x: f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
                 st.dataframe(detalhe, use_container_width=True, hide_index=True)
 
-        elif menu_selecionado == "📋 Base de Dados Completa":
-            st.subheader("Base Analítica Consolidada")
+        with tab2:
+            st.subheader("Detalhamento Geral de Itens")
             df_full_view = df_full.copy()
-            cols_fin = ['VALOR BRUTO', 'DESCONTOS', 'VALOR LÍQUIDO', 'BC ICMS', 'ICMS']
             for c in cols_fin:
                 df_full_view[c] = df_full_view[c].apply(lambda x: f"{x:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
             st.dataframe(df_full_view, use_container_width=True, hide_index=True)
 
-        # --- EXPORTAÇÃO EXCEL (Mantida a estrutura profissional anterior) ---
+        # --- NOVA ABA: VISUALIZADOR DANFE ---
+        with tab3:
+            st.subheader("Visualizador de Cupom Fiscal (DANFE NFC-e)")
+            st.markdown("Selecione a nota fiscal abaixo para renderizar o espelho do cupom. Você pode imprimir ou salvar em PDF.")
+            
+            # Monta um dicionário para facilitar a busca no selectbox
+            opcoes_notas = {f"Nota Nº {nt['numero']} (R$ {sum(i['valorTotal'] for i in nt['itens']) - sum(i.get('valorDesconto',0) for i in nt['itens']):.2f})": ch for ch, nt in notas.items()}
+            
+            # Filtro inteligente
+            col_search, _ = st.columns([1, 1])
+            with col_search:
+                nota_selecionada = st.selectbox("Buscar Nota Fiscal:", ["Selecione..."] + list(opcoes_notas.keys()))
+            
+            if nota_selecionada != "Selecione...":
+                chave_sel = opcoes_notas[nota_selecionada]
+                nota_dados = notas[chave_sel]
+                
+                # Gera o HTML e exibe em um iframe (components.html) isolado
+                html_danfe = gerar_html_danfe(chave_sel, nota_dados, emitente)
+                
+                # Renderiza o componente com altura generosa para não cortar o recibo
+                components.html(html_danfe, height=800, scrolling=True)
+
+        # --- EXPORTAÇÃO EXCEL ---
         excel_buf = io.BytesIO()
         with pd.ExcelWriter(excel_buf, engine='openpyxl') as writer:
-            resumo_cfop = df_full.groupby('CFOP').agg({'VALOR BRUTO': 'sum', 'DESCONTOS': 'sum', 'VALOR LÍQUIDO': 'sum', 'BC ICMS': 'sum', 'ICMS': 'sum'}).reset_index()
             resumo_cfop.to_excel(writer, sheet_name='Resumo', index=False)
             df_full.to_excel(writer, sheet_name='Base_Completa', index=False)
             workbook = writer.book
@@ -275,6 +332,5 @@ else:
             for ch, nt in notas.items(): z.writestr(f"xmls/NFe_{nt['numero']}.xml", gerar_xml(ch, nt, emitente))
             z.writestr("Relatorio_Fiscal.xlsx", excel_buf.getvalue())
         
-        # Botão de download na sidebar
         with container_download:
-            st.download_button("⬇️ BAIXAR PACOTE COMPLETO", zip_buf.getvalue(), f"Pacote_Fiscal_{datetime.now():%d%m%Y}.zip", type="primary", use_container_width=True)
+            st.download_button("⬇️ BAIXAR PACOTE XML + EXCEL", zip_buf.getvalue(), f"Fiscal_{datetime.now():%d%m%Y}.zip", type="primary", use_container_width=True)
